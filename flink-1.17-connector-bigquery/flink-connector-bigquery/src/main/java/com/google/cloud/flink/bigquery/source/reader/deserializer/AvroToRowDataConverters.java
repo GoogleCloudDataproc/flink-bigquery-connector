@@ -104,10 +104,10 @@ public class AvroToRowDataConverters {
             public Object convert(Object avroObject) {
                 GenericRecord record = (GenericRecord) avroObject;
                 if (indexMapping == null) {
-                    indexMapping = computeIndexMapping(record, nestedPaths);
+                    int[][] mapping = computeIndexMapping(record, nestedPaths);
                     for (int i = 0; i < arity; i++) {
                         org.apache.avro.Schema fieldSchema = record.getSchema();
-                        for (int position : indexMapping[i]) {
+                        for (int position : mapping[i]) {
                             fieldSchema =
                                     unwrapNullableUnion(fieldSchema)
                                             .getFields()
@@ -117,6 +117,7 @@ public class AvroToRowDataConverters {
                         fieldConverters[i] =
                                 createNullableConverter(rowType.getTypeAt(i), fieldSchema);
                     }
+                    indexMapping = mapping;
                 }
                 GenericRowData row = new GenericRowData(arity);
                 for (int i = 0; i < arity; ++i) {
