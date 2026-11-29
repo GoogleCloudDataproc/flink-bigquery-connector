@@ -196,7 +196,8 @@ public class BigQueryDynamicTableSource
     @Override
     public void applyLimit(long limit) {
         if (limit < 0) {
-            throw new IllegalArgumentException("Limit must not be negative");
+            LOG.warn("Ignoring the negative limit {}; keeping the current read limit.", limit);
+            return;
         }
         this.readOptions =
                 this.readOptions

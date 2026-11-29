@@ -58,7 +58,6 @@ import java.util.Optional;
 
 import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertThrows;
 
 /** Tests for the {@link BigQueryDynamicTableSource} factory class. */
 public class BigQueryDynamicTableFactoryTest {
@@ -548,7 +547,8 @@ public class BigQueryDynamicTableFactoryTest {
         assertThat(source.getReadOptions().getLimit()).isEqualTo(Optional.of(Integer.MAX_VALUE));
         source.applyLimit(0);
         assertThat(source.getReadOptions().getLimit()).isEqualTo(Optional.of(0));
-        assertThrows(IllegalArgumentException.class, () -> source.applyLimit(-1));
+        source.applyLimit(-1);
+        assertThat(source.getReadOptions().getLimit()).isEqualTo(Optional.of(0));
     }
 
     @Test
