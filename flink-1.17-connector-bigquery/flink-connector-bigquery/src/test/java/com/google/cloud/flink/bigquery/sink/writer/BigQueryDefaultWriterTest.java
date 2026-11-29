@@ -125,6 +125,33 @@ public class BigQueryDefaultWriterTest {
     }
 
     @Test
+    public void testCdcSerializerErrorsAreNotReportedAsMetadataErrors() throws Exception {
+        BigQueryProtoSerializer<Object> serializer = Mockito.mock(BigQueryProtoSerializer.class);
+        Mockito.when(serializer.extractSequenceNumber(Mockito.any(), Mockito.eq("seq")))
+                .thenReturn("0");
+        Mockito.when(serializer.serializeWithCdc(Mockito.any(), Mockito.any(), Mockito.any()))
+                .thenThrow(new IllegalStateException("serializer bug"));
+        BigQueryDefaultWriter<Object> writer =
+                new BigQueryDefaultWriter<>(
+                        "/projects/project/datasets/dataset/tables/table",
+                        Mockito.mock(BigQueryConnectOptions.class),
+                        TestBigQuerySchemas.getSimpleRecordSchema(),
+                        serializer,
+                        null,
+                        false,
+                        128,
+                        "traceId",
+                        true,
+                        "seq",
+                        record -> "UPSERT",
+                        mockInitContext);
+
+        IllegalStateException error =
+                assertThrows(IllegalStateException.class, () -> writer.write(new Object(), null));
+        assertEquals("serializer bug", error.getMessage());
+    }
+
+    @Test
     public void testConstructor() {
         BigQueryDefaultWriter<Object> defaultWriter =
                 createDefaultWriter(FakeBigQuerySerializer.getEmptySerializer(), null);
