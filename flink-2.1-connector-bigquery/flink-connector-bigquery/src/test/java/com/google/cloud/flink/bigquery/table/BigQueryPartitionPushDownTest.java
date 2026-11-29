@@ -37,6 +37,7 @@ import org.junit.Test;
 import org.mockito.Mockito;
 
 import java.io.InterruptedIOException;
+import java.net.SocketTimeoutException;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -44,6 +45,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -219,7 +221,22 @@ public class BigQueryPartitionPushDownTest {
                                             "p > DATE '2026-01-15'",
                                             new RuntimeException(cause)))
                     .hasStackTraceContaining("stopped");
+            assertThat(Thread.interrupted()).isTrue();
         }
+    }
+
+    @Test
+    public void testMetadataLookupTimeoutUsesFilter() {
+        assertThat(
+                        planRestriction(
+                                StandardSQLTypeName.DATE,
+                                PartitionType.DAY,
+                                "DATE",
+                                Collections.emptyList(),
+                                "p > DATE '2026-01-15'",
+                                new RuntimeException(new SocketTimeoutException("Read timed out"))))
+                .isEqualTo("(p > '2026-01-15')");
+        assertThat(Thread.interrupted()).isFalse();
     }
 
     @Test
@@ -264,12 +281,14 @@ public class BigQueryPartitionPushDownTest {
             String predicate,
             Throwable lookupFailure,
             String partitionKeys) {
+        AtomicInteger partitionInfoLookups = new AtomicInteger();
         StorageClientFaker.FakeBigQueryServices.FakeQueryDataClient client =
                 new StorageClientFaker.FakeBigQueryServices.FakeQueryDataClient(
                         true, null, null, null) {
                     @Override
                     public Optional<TablePartitionInfo> retrievePartitionColumnInfo(
                             String project, String dataset, String table) {
+                        partitionInfoLookups.incrementAndGet();
                         if (lookupFailure instanceof Error) {
                             throw (Error) lookupFailure;
                         }
@@ -322,6 +341,13 @@ public class BigQueryPartitionPushDownTest {
                         && grain == PartitionType.DAY
                         && flinkType.equals("DATE");
         assertThat(factorySource instanceof SupportsPartitionPushDown).isEqualTo(exact);
+        if (exact && partitionKeys.equals("p")) {
+            SupportsPartitionPushDown partitioned =
+                    (SupportsPartitionPushDown) factorySource.copy();
+            partitioned.applyPartitions(
+                    partitioned.listPartitions().orElseThrow(AssertionError::new));
+            assertThat(partitionInfoLookups.get()).isEqualTo(1);
+        }
         factorySource.applyLimit(10);
         factorySource.applyProjection(
                 new int[][] {{0}}, DataTypes.ROW(DataTypes.FIELD("id", DataTypes.BIGINT())));

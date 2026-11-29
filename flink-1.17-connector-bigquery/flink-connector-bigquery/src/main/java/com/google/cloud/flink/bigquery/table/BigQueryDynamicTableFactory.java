@@ -40,6 +40,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.InterruptedIOException;
+import java.net.SocketTimeoutException;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -180,8 +181,14 @@ public class BigQueryDynamicTableFactory
         } catch (RuntimeException ex) {
             if (Thread.currentThread().isInterrupted()
                     || ExceptionUtils.findThrowable(ex, InterruptedException.class).isPresent()
-                    || ExceptionUtils.findThrowable(ex, InterruptedIOException.class).isPresent()
+                    || ExceptionUtils.findThrowable(
+                                    ex,
+                                    error ->
+                                            error instanceof InterruptedIOException
+                                                    && !(error instanceof SocketTimeoutException))
+                            .isPresent()
                     || ExceptionUtils.findThrowable(ex, CancellationException.class).isPresent()) {
+                Thread.currentThread().interrupt();
                 throw ex;
             }
             BigQueryConnectOptions connectOptions =
@@ -194,20 +201,22 @@ public class BigQueryDynamicTableFactory
                     ex);
             return source;
         }
-        boolean exactPartitions =
-                partitionInfo
-                        .map(info -> isExactDatePartition(info, physicalType, partitionKeys))
-                        .orElse(false);
-        if (exactPartitions) {
+        Optional<TablePartitionInfo> exactPartitionInfo =
+                partitionInfo.filter(
+                        info -> isExactDatePartition(info, physicalType, partitionKeys));
+        if (exactPartitionInfo.isPresent()) {
             return new BigQueryPartitionedTableSource(
-                    configProvider.toBigQueryReadOptions(), context.getPhysicalRowDataType());
+                    configProvider.toBigQueryReadOptions(),
+                    context.getPhysicalRowDataType(),
+                    exactPartitionInfo.get());
         }
         return source;
     }
 
     private static boolean isExactDatePartition(
             TablePartitionInfo info, RowType physicalType, List<String> partitionKeys) {
-        if (info.getColumnType() != StandardSQLTypeName.DATE
+        if (info.getColumnName() == null
+                || info.getColumnType() != StandardSQLTypeName.DATE
                 || info.getPartitionType() != PartitionType.DAY) {
             return false;
         }

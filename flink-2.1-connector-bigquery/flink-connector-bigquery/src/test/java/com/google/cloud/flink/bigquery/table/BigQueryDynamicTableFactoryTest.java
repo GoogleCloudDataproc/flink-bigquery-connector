@@ -580,7 +580,11 @@ public class BigQueryDynamicTableFactoryTest {
                 DataTypes.ROW(
                         DataTypes.FIELD("p", DataTypes.DATE()),
                         DataTypes.FIELD("id", DataTypes.BIGINT()));
-        return new BigQueryPartitionedTableSource(readOptions, dataType, null);
+        return new BigQueryPartitionedTableSource(
+                readOptions,
+                dataType,
+                null,
+                new TablePartitionInfo("p", PartitionType.DAY, StandardSQLTypeName.DATE, null));
     }
 
     @Test

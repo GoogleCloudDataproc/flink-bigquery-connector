@@ -20,6 +20,7 @@ import org.apache.flink.annotation.Internal;
 import org.apache.flink.table.connector.source.DynamicTableSource;
 import org.apache.flink.table.connector.source.abilities.SupportsPartitionPushDown;
 import org.apache.flink.table.types.DataType;
+import org.apache.flink.util.Preconditions;
 
 import com.google.cloud.flink.bigquery.common.config.BigQueryConnectOptions;
 import com.google.cloud.flink.bigquery.common.utils.BigQueryPartitionUtils;
@@ -42,13 +43,20 @@ public class BigQueryPartitionedTableSource extends BigQueryDynamicTableSource
         implements SupportsPartitionPushDown {
     private static final Logger LOG = LoggerFactory.getLogger(BigQueryPartitionedTableSource.class);
 
+    private final TablePartitionInfo partitionInfo;
+
     public BigQueryPartitionedTableSource(
-            BigQueryReadOptions readOptions, DataType physicalDataType, Integer parallelism) {
+            BigQueryReadOptions readOptions,
+            DataType physicalDataType,
+            Integer parallelism,
+            TablePartitionInfo partitionInfo) {
         super(readOptions, physicalDataType, parallelism);
+        this.partitionInfo = Preconditions.checkNotNull(partitionInfo);
     }
 
     private BigQueryPartitionedTableSource(BigQueryPartitionedTableSource source) {
         super(source);
+        this.partitionInfo = source.partitionInfo;
     }
 
     @Override
@@ -63,15 +71,13 @@ public class BigQueryPartitionedTableSource extends BigQueryDynamicTableSource
                 BigQueryServicesFactory.instance(connectOptions).queryClient();
 
         Optional<List<Map<String, String>>> ret =
-                retrievePartitionInfo()
-                        .map(
-                                partitionInfo ->
-                                        transformPartitionIds(
-                                                connectOptions.getProjectId(),
-                                                connectOptions.getDataset(),
-                                                connectOptions.getTable(),
-                                                partitionInfo,
-                                                dataClient));
+                Optional.of(
+                        transformPartitionIds(
+                                connectOptions.getProjectId(),
+                                connectOptions.getDataset(),
+                                connectOptions.getTable(),
+                                partitionInfo,
+                                dataClient));
 
         LOG.info("Partitions with data on the BigQuery table {},", ret.toString());
         return ret;
@@ -79,14 +85,13 @@ public class BigQueryPartitionedTableSource extends BigQueryDynamicTableSource
 
     @Override
     public void applyPartitions(List<Map<String, String>> remainingPartitions) {
-        Optional<TablePartitionInfo> partitionInfo = retrievePartitionInfo();
         this.readOptions =
                 this.readOptions
                         .toBuilder()
                         .setRowRestriction(
                                 rebuildRestrictionsApplyingPartitions(
                                         this.readOptions.getRowRestriction(),
-                                        partitionInfo,
+                                        Optional.of(partitionInfo),
                                         remainingPartitions))
                         .build();
         LOG.info("Partitions to be used {}.", remainingPartitions.toString());
