@@ -38,6 +38,7 @@ import com.google.cloud.bigquery.Job;
 import com.google.cloud.bigquery.JobConfiguration;
 import com.google.cloud.bigquery.JobId;
 import com.google.cloud.bigquery.JobInfo;
+import com.google.cloud.bigquery.JobStatus;
 import com.google.cloud.bigquery.QueryJobConfiguration;
 import com.google.cloud.bigquery.StandardSQLTypeName;
 import com.google.cloud.bigquery.TableDefinition;
@@ -558,9 +559,13 @@ public class BigQueryServicesImpl implements BigQueryServices {
                 if (completedJob == null) {
                     throw new IllegalStateException("Materialization job no longer exists");
                 }
-                if (completedJob.getStatus().getError() != null) {
+                JobStatus status = completedJob.getStatus();
+                if (status == null) {
+                    throw new IllegalStateException("Materialization job has no status");
+                }
+                if (status.getError() != null) {
                     throw new IllegalStateException(
-                            "Materialization job failed: " + completedJob.getStatus().getError());
+                            "Materialization job failed: " + status.getError());
                 }
 
                 // Set expiration time for the temp table using the correct billing context

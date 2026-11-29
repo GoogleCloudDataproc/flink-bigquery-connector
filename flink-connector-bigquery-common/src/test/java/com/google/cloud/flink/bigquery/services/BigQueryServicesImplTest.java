@@ -180,6 +180,21 @@ public class BigQueryServicesImplTest {
     }
 
     @Test
+    public void materializeViewReportsMissingJobStatus() throws Exception {
+        BigQuery bq = mock(BigQuery.class);
+        Job submitted = mock(Job.class);
+        Job completed = mock(Job.class);
+        when(bq.create(any(JobInfo.class))).thenReturn(submitted);
+        when(submitted.waitFor()).thenReturn(completed);
+        when(completed.getStatus()).thenReturn(null);
+
+        RuntimeException failure = assertThrows(RuntimeException.class, () -> materialize(bq));
+
+        assertTrue(failure.getCause().getMessage().contains("has no status"));
+        verify(bq, never()).getTable(any(TableId.class));
+    }
+
+    @Test
     public void materializeViewUpdatesExpirationAfterSuccessfulJob() throws Exception {
         BigQuery bq = mock(BigQuery.class);
         Job submitted = mock(Job.class);
