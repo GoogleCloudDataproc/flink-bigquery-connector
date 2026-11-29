@@ -330,7 +330,7 @@ Check out BigQuery SQL's [DDL](https://cloud.google.com/bigquery/docs/reference/
 
 ### Sink Details [MUST READ]
 
-* **CDC sequence ordering.** Enable change data capture (CDC) with `enableCdc(true)` in the DataStream
+* **CDC sequence ordering.** Enable change data capture (CDC) with `enableCdc(true)` in the Datastream
   sink configuration or `write.cdc-enabled = true` in SQL. Select the sequence field with
   `cdcSequenceField("field_name")` or `write.cdc-sequence-field`.
   * The Avro serializer in both Flink versions accepts `Long`, `Integer`, `java.time.Instant`, and
@@ -346,8 +346,8 @@ Check out BigQuery SQL's [DDL](https://cloud.google.com/bigquery/docs/reference/
   * Values must be non-negative for sequence ordering to match numeric ordering. Negative values are
     not rejected: for example, `-1` becomes `FFFFFFFFFFFFFFFF` and sorts above all non-negative values
     in BigQuery's hexadecimal sequence ordering.
-  * If changes need finer ordering, provide a monotone non-negative numeric sequence field that
-    increases for each change to the same primary key. The connector does not generate that sequence.
+  * If changes need finer ordering, provide a non-negative numeric sequence field that strictly
+    increases with each change to the same primary key. The connector does not generate that sequence.
     An unset sequence field or a null field value leaves `_change_sequence_number` unset.
 * BigQuery sinks require that checkpoint is enabled.
 * The maximum parallelism of BigQuery sinks has been capped at **512** for multi-regions US or EU, and **128** for the rest.
@@ -618,7 +618,7 @@ BigQuery datatypes are transformed to Avro’s `GenericRecord` as follows:
 
 **Writing Flink `TIME` values to BigQuery:** The `RowData` sink in both Flink versions reads `TIME(3)`
 as an `int` of milliseconds since midnight. For `TIME(4)` through `TIME(6)`, it expects a `Long` of
-microseconds since midnight. This matches this connector's own source conversion, but differs from
+microseconds since midnight. This matches the connector's source conversion, but differs from
 Flink's standard internal `TIME` representation, which uses an `int` of milliseconds. Standard Flink
 `TIME(4..6)` values from other sources cannot be passed directly to this sink with the same precision;
 the input must use the connector's `Long` microsecond convention, or use `TIME(3)` and accept millisecond
