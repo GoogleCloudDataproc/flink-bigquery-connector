@@ -49,8 +49,8 @@ public class BigQueryServicesFactory {
      * @return A factory instance.
      */
     public static BigQueryServicesFactory instance(BigQueryConnectOptions options) {
-        BigQueryServicesFactory factory =
-                new BigQueryServicesFactory(Preconditions.checkNotNull(options));
+        Preconditions.checkNotNull(options);
+        BigQueryServicesFactory factory = new BigQueryServicesFactory(options);
         if (options.getTestingBigQueryServices() == null) {
             return factory;
         } else {
