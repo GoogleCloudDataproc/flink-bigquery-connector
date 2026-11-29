@@ -89,6 +89,62 @@ public class BigQueryPartitionUtilsTest {
     }
 
     @Test
+    public void testConcurrentDatePartitionRestrictions() throws Exception {
+        ExecutorService executor = Executors.newFixedThreadPool(8);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<?>> tasks = new ArrayList<>();
+        try {
+            for (int worker = 0; worker < 8; worker++) {
+                final int year = 2020 + worker;
+                tasks.add(
+                        executor.submit(
+                                () -> {
+                                    start.await();
+                                    for (int iteration = 0; iteration < 500; iteration++) {
+                                        assertDateRestriction(
+                                                PartitionType.DAY,
+                                                year + "-06-28",
+                                                year + "-06-28",
+                                                year + "-06-29");
+                                        assertDateRestriction(
+                                                PartitionType.MONTH,
+                                                year + "-06-01",
+                                                year + "-06-01",
+                                                year + "-07-01");
+                                        assertDateRestriction(
+                                                PartitionType.YEAR,
+                                                year + "-01-01",
+                                                year + "-01-01",
+                                                (year + 1) + "-01-01");
+                                    }
+                                    return null;
+                                }));
+            }
+            start.countDown();
+            for (Future<?> task : tasks) {
+                task.get(30, TimeUnit.SECONDS);
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private static void assertDateRestriction(
+            PartitionType partitionType, String value, String lower, String upper) {
+        Assertions.assertThat(
+                        BigQueryPartitionUtils.formatPartitionRestrictionBasedOnInfo(
+                                Optional.of(
+                                        new TablePartitionInfo(
+                                                "dragon",
+                                                partitionType,
+                                                StandardSQLTypeName.DATE,
+                                                Instant.now())),
+                                "dragon",
+                                value))
+                .isEqualTo(String.format("dragon >= '%s' AND dragon < '%s'", lower, upper));
+    }
+
+    @Test
     public void testPartitionHour() {
         List<String> partitionIds = Arrays.asList("2023062822", "2023062823");
         // ISO formatted dates as single quote string literals at the beginning of the hour.

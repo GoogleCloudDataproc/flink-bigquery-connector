@@ -143,12 +143,17 @@ public class BigQueryPartitionUtils {
                                                         partitionColumn, schema.toString()))));
     }
 
+    // SimpleDateFormat is not thread-safe, and concurrent queries share these static instances.
+    private static SimpleDateFormat copyOf(SimpleDateFormat sharedFormat) {
+        return (SimpleDateFormat) sharedFormat.clone();
+    }
+
     static List<String> partitionIdToDateFormat(
             List<String> partitions,
             SimpleDateFormat sharedParseFormat,
             SimpleDateFormat sharedPrintFormat) {
-        SimpleDateFormat parseFormat = (SimpleDateFormat) sharedParseFormat.clone();
-        SimpleDateFormat printFormat = (SimpleDateFormat) sharedPrintFormat.clone();
+        SimpleDateFormat parseFormat = copyOf(sharedParseFormat);
+        SimpleDateFormat printFormat = copyOf(sharedPrintFormat);
         return partitions.stream()
                 .map(
                         id -> {
@@ -194,24 +199,26 @@ public class BigQueryPartitionUtils {
                     {
                         // extract a date from the value and restrict
                         // between previous and next day
-                        Date day = SQL_DAY_FORMAT.parse(valueFromSQL);
+                        SimpleDateFormat dayFormat = copyOf(SQL_DAY_FORMAT);
+                        Date day = dayFormat.parse(valueFromSQL);
                         return String.format(
                                 temporalFormat,
                                 columnName,
-                                SQL_DAY_FORMAT.format(day),
+                                dayFormat.format(day),
                                 columnName,
-                                SQL_DAY_FORMAT.format(
+                                dayFormat.format(
                                         Date.from(day.toInstant().plusSeconds(DAY_SECONDS))));
                     }
                 case MONTH:
                     {
                         // extract a date from the value and restrict
                         // between previous and next month
-                        Date day = SQL_MONTH_FORMAT.parse(valueFromSQL);
+                        SimpleDateFormat monthFormat = copyOf(SQL_MONTH_FORMAT);
+                        Date day = monthFormat.parse(valueFromSQL);
                         return String.format(
                                 temporalFormat,
                                 columnName,
-                                SQL_MONTH_FORMAT.format(day),
+                                monthFormat.format(day),
                                 columnName,
                                 SQL_DAY_FORMATTER.format(
                                         day.toInstant()
@@ -225,11 +232,12 @@ public class BigQueryPartitionUtils {
                     {
                         // extract a date from the value and restrict
                         // between previous and next year
-                        Date day = SQL_YEAR_FORMAT.parse(valueFromSQL);
+                        SimpleDateFormat yearFormat = copyOf(SQL_YEAR_FORMAT);
+                        Date day = yearFormat.parse(valueFromSQL);
                         return String.format(
                                 temporalFormat,
                                 columnName,
-                                SQL_YEAR_FORMAT.format(day),
+                                yearFormat.format(day),
                                 columnName,
                                 SQL_YEAR_FORMATTER.format(
                                         day.toInstant()
