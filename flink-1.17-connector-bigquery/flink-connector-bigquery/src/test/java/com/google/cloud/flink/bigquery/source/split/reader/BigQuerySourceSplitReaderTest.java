@@ -260,6 +260,20 @@ public class BigQuerySourceSplitReaderTest {
                 .isFalse();
     }
 
+    @Test
+    public void testRetryDelayStaysBetweenTheInitialAndTheMaximumDelay() {
+        assertThat(BigQuerySourceSplitReader.retryDelayMillis(-1))
+                .isEqualTo(BigQuerySourceSplitReader.INITIAL_RETRY_DELAY_MILLIS);
+        assertThat(BigQuerySourceSplitReader.retryDelayMillis(0))
+                .isEqualTo(BigQuerySourceSplitReader.INITIAL_RETRY_DELAY_MILLIS);
+        assertThat(BigQuerySourceSplitReader.retryDelayMillis(1))
+                .isEqualTo(BigQuerySourceSplitReader.INITIAL_RETRY_DELAY_MILLIS);
+        assertThat(BigQuerySourceSplitReader.retryDelayMillis(2))
+                .isEqualTo(2 * BigQuerySourceSplitReader.INITIAL_RETRY_DELAY_MILLIS);
+        assertThat(BigQuerySourceSplitReader.retryDelayMillis(Integer.MAX_VALUE))
+                .isEqualTo(BigQuerySourceSplitReader.MAX_RETRY_DELAY_MILLIS);
+    }
+
     private static BigQuerySourceSplitReader readerWithFailingStream(Exception error)
             throws IOException {
         BigQuerySourceSplitReader reader =

@@ -357,7 +357,8 @@ public class BigQuerySourceSplitReader implements SplitReader<GenericRecord, Big
 
     static long retryDelayMillis(int failures) {
         return Math.min(
-                MAX_RETRY_DELAY_MILLIS, INITIAL_RETRY_DELAY_MILLIS << Math.min(failures - 1, 20));
+                MAX_RETRY_DELAY_MILLIS,
+                INITIAL_RETRY_DELAY_MILLIS << Math.max(0, Math.min(failures - 1, 20)));
     }
 
     /** Waits before the next retry. Returns early when {@link #wakeUp()} is called. */
