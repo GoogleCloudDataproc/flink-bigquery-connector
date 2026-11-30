@@ -20,6 +20,8 @@ import org.apache.flink.api.connector.source.SourceReaderContext;
 import org.apache.flink.connector.base.source.reader.RecordsWithSplitIds;
 import org.apache.flink.connector.base.source.reader.splitreader.SplitsAddition;
 
+import com.google.api.gax.grpc.GrpcStatusCode;
+import com.google.api.gax.rpc.ApiExceptionFactory;
 import com.google.cloud.bigquery.storage.v1.AvroRows;
 import com.google.cloud.bigquery.storage.v1.ReadRowsResponse;
 import com.google.cloud.flink.bigquery.fakes.StorageClientFaker;
@@ -27,6 +29,7 @@ import com.google.cloud.flink.bigquery.services.BigQueryServices;
 import com.google.cloud.flink.bigquery.source.config.BigQueryReadOptions;
 import com.google.cloud.flink.bigquery.source.reader.BigQuerySourceReaderContext;
 import com.google.cloud.flink.bigquery.source.split.BigQuerySourceSplit;
+import io.grpc.Status;
 import org.apache.avro.Schema;
 import org.apache.avro.generic.GenericData;
 import org.apache.avro.generic.GenericRecord;
@@ -319,8 +322,18 @@ public class BigQuerySourceSplitReaderTest {
 
     @Test
     public void testProjectedFetchRetriesAMidResponseFailureOfARestoredSplit() throws Exception {
+        assertProjectedRetry(1, 50L);
+    }
+
+    @Test
+    public void testProjectedFetchRetriesAfterAnEarlierBatchWasEmitted() throws Exception {
+        assertProjectedRetry(2, 187L);
+    }
+
+    private void assertProjectedRetry(int failAfter, long retryOffset) throws Exception {
         List<GenericRecord> records = records(300);
-        BigQuerySourceReaderContext context = context(200);
+        int limit = failAfter == 1 ? 200 : 300;
+        BigQuerySourceReaderContext context = context(limit);
         BigQuerySourceSplitReader reader =
                 projectedReader(context, new ListStream(Collections.emptyList()));
         List<Long> offsets = new ArrayList<>();
@@ -337,16 +350,16 @@ public class BigQuerySourceSplitReaderTest {
                                                         start,
                                                         Math.min(start + 100, records.size()))));
                             }
-                            // the first stream fails when asked for its second response
                             ListStream stream =
-                                    new ListStream(responses, streams.isEmpty() ? 1 : -1, false);
+                                    new ListStream(
+                                            responses, streams.isEmpty() ? failAfter : -1, false);
                             streams.add(stream);
                             return stream;
                         })
                 .when(reader)
                 .retrieveReadStream(Mockito.any());
         try {
-            // restored at offset 50, with a limit of 200 rows
+            // restored offsets count toward the limit
             reader.handleSplitsChanges(
                     new SplitsAddition<>(
                             Collections.singletonList(new BigQuerySourceSplit("stream1", 50L))));
@@ -364,15 +377,14 @@ public class BigQuerySourceSplitReaderTest {
                 batch.recycle();
             }
             assertThat(finished).isEqualTo(1);
-            // the failed fetch emits nothing, and the retry reopens at the restored offset
-            assertThat(offsets).containsExactly(50L, 50L).inOrder();
+            assertThat(offsets).containsExactly(50L, retryOffset).inOrder();
             assertThat(names)
                     .containsExactlyElementsIn(
-                            records.subList(50, 200).stream()
+                            records.subList(50, limit).stream()
                                     .map(record -> record.get("name").toString())
                                     .collect(Collectors.toList()))
                     .inOrder();
-            assertThat(context.currentReadCount()).isEqualTo(200L);
+            assertThat(context.currentReadCount()).isEqualTo((long) limit);
             assertThat(streams).hasSize(2);
             assertThat(streams.get(0).cancels).isEqualTo(1);
             assertThat(streams.get(1).cancels).isEqualTo(1);
@@ -451,7 +463,10 @@ public class BigQuerySourceSplitReaderTest {
                 @Override
                 public ReadRowsResponse next() {
                     if (returned == failAfter) {
-                        throw new RuntimeException("transient read failure");
+                        throw ApiExceptionFactory.createException(
+                                new RuntimeException("transient read failure"),
+                                GrpcStatusCode.of(Status.Code.UNAVAILABLE),
+                                true);
                     }
                     returned++;
                     return delegate.next();
