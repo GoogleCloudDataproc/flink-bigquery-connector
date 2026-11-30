@@ -109,6 +109,7 @@ public class BigQueryServicesFactory {
      *
      * @return A factory instance in its default state.
      */
+    @VisibleForTesting
     public BigQueryServicesFactory defaultImplementation() {
         isTestingEnabled = false;
         this.testingServices = null;
