@@ -146,7 +146,35 @@ public class BigQueryClientWithErrorHandlingTest {
         }
     }
 
+    @Test
+    public void testCreateCdcTable_withIOException() throws Exception {
+        IOException insertError = new IOException("connection failed");
+        try (MockedStatic<BigQueryUtils> utils = mockCdcTableInsertFailingWith(insertError)) {
+            BigQueryConnectorException exception =
+                    assertThrows(
+                            BigQueryConnectorException.class,
+                            () ->
+                                    BigQueryClientWithErrorHandling.createTable(
+                                            cdcConnectOptions(),
+                                            cdcTableDefinition(),
+                                            cdcCreateTableOptions()));
+            assertThat(exception).hasMessageThat().contains("Unable to create BigQuery table");
+            assertThat(exception).hasCauseThat().isInstanceOf(BigQueryException.class);
+            BigQueryException cause = (BigQueryException) exception.getCause();
+            assertThat(cause.getCode()).isEqualTo(0);
+            assertThat(cause.getCause()).isSameInstanceAs(insertError);
+        }
+    }
+
     private static MockedStatic<BigQueryUtils> mockCdcTableInsertFailingWith(int statusCode)
+            throws IOException {
+        return mockCdcTableInsertFailingWith(
+                new GoogleJsonResponseException(
+                        new HttpResponseException.Builder(statusCode, "error", new HttpHeaders()),
+                        null));
+    }
+
+    private static MockedStatic<BigQueryUtils> mockCdcTableInsertFailingWith(IOException error)
             throws IOException {
         Bigquery.Builder builder = Mockito.mock(Bigquery.Builder.class);
         Bigquery bigquery = Mockito.mock(Bigquery.class);
@@ -157,12 +185,7 @@ public class BigQueryClientWithErrorHandlingTest {
         when(tables.insert(Mockito.anyString(), Mockito.anyString(), Mockito.any(Table.class)))
                 .thenReturn(insert);
         when(insert.setPrettyPrint(Mockito.anyBoolean())).thenReturn(insert);
-        when(insert.execute())
-                .thenThrow(
-                        new GoogleJsonResponseException(
-                                new HttpResponseException.Builder(
-                                        statusCode, "error", new HttpHeaders()),
-                                null));
+        when(insert.execute()).thenThrow(error);
         MockedStatic<BigQueryUtils> utils = Mockito.mockStatic(BigQueryUtils.class);
         utils.when(() -> BigQueryUtils.newBigqueryBuilder(Mockito.any())).thenReturn(builder);
         return utils;
