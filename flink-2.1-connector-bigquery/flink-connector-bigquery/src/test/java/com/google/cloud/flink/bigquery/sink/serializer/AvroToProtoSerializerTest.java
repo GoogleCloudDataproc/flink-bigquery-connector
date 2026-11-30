@@ -16,6 +16,8 @@
 
 package com.google.cloud.flink.bigquery.sink.serializer;
 
+import com.google.api.services.bigquery.model.TableFieldSchema;
+import com.google.api.services.bigquery.model.TableSchema;
 import com.google.cloud.bigquery.storage.v1.BigDecimalByteStringEncoder;
 import com.google.cloud.flink.bigquery.sink.exceptions.BigQuerySerializationException;
 import com.google.cloud.flink.bigquery.sink.serializer.AvroToProtoSerializer.AvroSchemaHandler;
@@ -2176,6 +2178,53 @@ public class AvroToProtoSerializerTest {
                         logicalType + " " + number,
                         expected,
                         message.getField(descriptor.findFieldByName("value")));
+            }
+        }
+    }
+
+    @Test
+    public void testPlainNumbersUseInt32DestinationWithoutTruncation() throws Exception {
+        BigQuerySchemaProvider provider =
+                new BigQuerySchemaProviderImpl(
+                        new TableSchema()
+                                .setFields(
+                                        Collections.singletonList(
+                                                new TableFieldSchema()
+                                                        .setName("day")
+                                                        .setType("DATE"))));
+        Descriptor descriptor = provider.getDescriptor();
+        assertEquals(FieldDescriptor.JavaType.INT, descriptor.findFieldByName("day").getJavaType());
+        AvroToProtoSerializer serializer = new AvroToProtoSerializer();
+        serializer.init(provider);
+        for (String type : new String[] {"int", "long"}) {
+            Schema schema =
+                    new Schema.Parser()
+                            .parse(
+                                    "{\"type\":\"record\",\"name\":\"root\",\"fields\":["
+                                            + "{\"name\":\"day\",\"type\":\""
+                                            + type
+                                            + "\"}]}");
+            GenericRecord record = new GenericData.Record(schema);
+            for (int day : new int[] {Integer.MIN_VALUE, -1, 0, 1, Integer.MAX_VALUE}) {
+                if (type.equals("int")) {
+                    record.put("day", Integer.valueOf(day));
+                } else {
+                    record.put("day", Long.valueOf(day));
+                }
+                DynamicMessage message =
+                        DynamicMessage.parseFrom(descriptor, serializer.serialize(record));
+                assertEquals(day, message.getField(descriptor.findFieldByName("day")));
+            }
+            if (type.equals("long")) {
+                for (long day :
+                        new long[] {(long) Integer.MIN_VALUE - 1, (long) Integer.MAX_VALUE + 1}) {
+                    record.put("day", day);
+                    BigQuerySerializationException error =
+                            assertThrows(
+                                    BigQuerySerializationException.class,
+                                    () -> serializer.serialize(record));
+                    assertThat(error.getCause()).isInstanceOf(ArithmeticException.class);
+                }
             }
         }
     }

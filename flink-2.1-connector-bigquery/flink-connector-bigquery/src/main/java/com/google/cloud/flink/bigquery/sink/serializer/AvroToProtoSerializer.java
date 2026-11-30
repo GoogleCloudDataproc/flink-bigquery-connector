@@ -340,7 +340,7 @@ public class AvroToProtoSerializer extends BigQueryProtoSerializer<GenericRecord
                 }
                 if (fieldDescriptor != null
                         && fieldDescriptor.getJavaType() == FieldDescriptor.JavaType.INT) {
-                    return ((Number) value).intValue();
+                    return Math.toIntExact(((Number) value).longValue());
                 }
                 return ((Number) value).longValue();
             case BYTES:
