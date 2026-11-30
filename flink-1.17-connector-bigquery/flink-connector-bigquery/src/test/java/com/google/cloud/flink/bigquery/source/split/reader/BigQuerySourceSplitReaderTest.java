@@ -20,12 +20,15 @@ import org.apache.flink.api.connector.source.SourceReaderContext;
 import org.apache.flink.connector.base.source.reader.RecordsWithSplitIds;
 import org.apache.flink.connector.base.source.reader.splitreader.SplitsAddition;
 
+import com.google.api.gax.grpc.GrpcStatusCode;
+import com.google.api.gax.rpc.ApiExceptionFactory;
 import com.google.cloud.bigquery.storage.v1.ReadRowsResponse;
 import com.google.cloud.flink.bigquery.fakes.StorageClientFaker;
 import com.google.cloud.flink.bigquery.services.BigQueryServices;
 import com.google.cloud.flink.bigquery.source.config.BigQueryReadOptions;
 import com.google.cloud.flink.bigquery.source.reader.BigQuerySourceReaderContext;
 import com.google.cloud.flink.bigquery.source.split.BigQuerySourceSplit;
+import io.grpc.Status;
 import org.apache.avro.generic.GenericData;
 import org.apache.avro.generic.GenericRecord;
 import org.junit.Test;
@@ -114,7 +117,10 @@ public class BigQuerySourceSplitReaderTest {
                                         @Override
                                         public ReadRowsResponse next() {
                                             if (fail && returned == 1) {
-                                                throw new RuntimeException("transient failure");
+                                                throw ApiExceptionFactory.createException(
+                                                        new RuntimeException("transient failure"),
+                                                        GrpcStatusCode.of(Status.Code.UNAVAILABLE),
+                                                        true);
                                             }
                                             returned++;
                                             return delegate.next();
