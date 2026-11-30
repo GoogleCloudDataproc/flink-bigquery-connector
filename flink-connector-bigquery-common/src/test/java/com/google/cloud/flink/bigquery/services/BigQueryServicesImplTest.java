@@ -29,6 +29,7 @@ import com.google.cloud.bigquery.LoadJobConfiguration;
 import com.google.cloud.bigquery.QueryJobConfiguration;
 import com.google.cloud.bigquery.Table;
 import com.google.cloud.bigquery.TableId;
+import com.google.cloud.bigquery.TableInfo;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 import org.objenesis.ObjenesisStd;
@@ -159,10 +160,12 @@ public class BigQueryServicesImplTest {
         when(submitted.waitFor()).thenReturn(completed);
         when(completed.getStatus()).thenReturn(status);
         when(status.getError()).thenReturn(new BigQueryError("invalidQuery", null, "bad view SQL"));
+        when(completed.getJobId()).thenReturn(JobId.of("p", "materialize-failed"));
 
         RuntimeException failure = assertThrows(RuntimeException.class, () -> materialize(bq));
 
         assertTrue(failure.getCause().getMessage().contains("bad view SQL"));
+        assertTrue(failure.getCause().getMessage().contains("materialize-failed"));
         verify(bq, never()).getTable(any(TableId.class));
     }
 
@@ -172,10 +175,12 @@ public class BigQueryServicesImplTest {
         Job submitted = mock(Job.class);
         when(bq.create(any(JobInfo.class))).thenReturn(submitted);
         when(submitted.waitFor()).thenReturn(null);
+        when(submitted.getJobId()).thenReturn(JobId.of("p", "materialize-missing"));
 
         RuntimeException failure = assertThrows(RuntimeException.class, () -> materialize(bq));
 
         assertTrue(failure.getCause().getMessage().contains("no longer exists"));
+        assertTrue(failure.getCause().getMessage().contains("materialize-missing"));
         verify(bq, never()).getTable(any(TableId.class));
     }
 
@@ -187,11 +192,36 @@ public class BigQueryServicesImplTest {
         when(bq.create(any(JobInfo.class))).thenReturn(submitted);
         when(submitted.waitFor()).thenReturn(completed);
         when(completed.getStatus()).thenReturn(null);
+        when(completed.getJobId()).thenReturn(JobId.of("p", "materialize-no-status"));
 
         RuntimeException failure = assertThrows(RuntimeException.class, () -> materialize(bq));
 
         assertTrue(failure.getCause().getMessage().contains("has no status"));
+        assertTrue(failure.getCause().getMessage().contains("materialize-no-status"));
         verify(bq, never()).getTable(any(TableId.class));
+    }
+
+    @Test
+    public void materializeViewReportsMissingDestinationTable() throws Exception {
+        BigQuery bq = mock(BigQuery.class);
+        Job submitted = mock(Job.class);
+        Job completed = mock(Job.class);
+        when(bq.create(any(JobInfo.class))).thenReturn(submitted);
+        when(submitted.waitFor()).thenReturn(completed);
+        when(completed.getStatus()).thenReturn(mock(JobStatus.class));
+        when(completed.getJobId()).thenReturn(JobId.of("p", "materialize-missing-table"));
+        when(bq.getTable(any(TableId.class))).thenReturn(null);
+
+        RuntimeException failure = assertThrows(RuntimeException.class, () -> materialize(bq));
+
+        assertTrue(failure.getCause() instanceof IllegalStateException);
+        assertTrue(failure.getCause().getMessage().contains("Materialized table"));
+        assertTrue(failure.getCause().getMessage().contains("not found"));
+        assertTrue(failure.getCause().getMessage().contains("materialize-missing-table"));
+        ArgumentCaptor<TableId> tableIdCaptor = ArgumentCaptor.forClass(TableId.class);
+        verify(bq).getTable(tableIdCaptor.capture());
+        assertTrue(failure.getCause().getMessage().contains(tableIdCaptor.getValue().toString()));
+        verify(bq, never()).update(any(TableInfo.class));
     }
 
     @Test

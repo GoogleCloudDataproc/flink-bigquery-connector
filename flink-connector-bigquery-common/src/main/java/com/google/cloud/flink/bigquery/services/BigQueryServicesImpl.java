@@ -553,24 +553,40 @@ public class BigQueryServicesImpl implements BigQueryServices {
                         billingProject);
             }
 
+            String jobReference = "";
             try {
                 Job job = materializedBigQuery.create(jobInfo.build());
+                if (job.getJobId() != null) {
+                    jobReference = " (" + job.getJobId() + ")";
+                }
                 Job completedJob = job.waitFor();
                 if (completedJob == null) {
-                    throw new IllegalStateException("Materialization job no longer exists");
+                    throw new IllegalStateException(
+                            "Materialization job no longer exists" + jobReference);
+                }
+                if (completedJob.getJobId() != null) {
+                    jobReference = " (" + completedJob.getJobId() + ")";
                 }
                 JobStatus status = completedJob.getStatus();
                 if (status == null) {
-                    throw new IllegalStateException("Materialization job has no status");
+                    throw new IllegalStateException(
+                            "Materialization job has no status" + jobReference);
                 }
                 if (status.getError() != null) {
                     throw new IllegalStateException(
-                            "Materialization job failed: " + status.getError());
+                            "Materialization job failed" + jobReference + ": " + status.getError());
                 }
 
                 // Set expiration time for the temp table using the correct billing context
                 com.google.cloud.bigquery.Table createdTable =
                         materializedBigQuery.getTable(destinationTableId);
+                if (createdTable == null) {
+                    throw new IllegalStateException(
+                            "Materialized table "
+                                    + destinationTableId
+                                    + " not found"
+                                    + jobReference);
+                }
                 long expirationTime =
                         createdTable.getCreationTime() + TimeUnit.HOURS.toMillis(expirationHours);
                 materializedBigQuery.update(
@@ -579,9 +595,9 @@ public class BigQueryServicesImpl implements BigQueryServices {
                 return destinationTableName;
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                throw new RuntimeException("Job interrupted", e);
+                throw new RuntimeException("Job interrupted" + jobReference, e);
             } catch (Exception e) {
-                throw new RuntimeException("Failed to materialize view", e);
+                throw new RuntimeException("Failed to materialize view" + jobReference, e);
             }
         }
 
