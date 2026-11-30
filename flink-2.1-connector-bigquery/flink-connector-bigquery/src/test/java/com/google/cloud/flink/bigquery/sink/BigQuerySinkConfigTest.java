@@ -298,6 +298,17 @@ public class BigQuerySinkConfigTest {
                                 "fixeddelay"));
     }
 
+    @Test
+    public void testValidation_rejectsUnknownAndPaddedRestartNames() {
+        for (String name : Arrays.asList(" fixed-delay ", "bogus", "Fixed-Dlay")) {
+            IllegalStateException error =
+                    assertThrows(
+                            IllegalStateException.class,
+                            () -> validateWithRestartStrategyName(noRestartStrategyConfig(), name));
+            assertEquals("Encountered unexpected restart strategy: " + name, error.getMessage());
+        }
+    }
+
     private static void validateWithRestartStrategyName(Configuration config, String name)
             throws Exception {
         config.set(RestartStrategyOptions.RESTART_STRATEGY, name);

@@ -725,7 +725,7 @@ public class BigQuerySinkConfig<IN> {
                 LOG.debug("Found no restart strategy. No validation needed.");
             } else {
                 throw new IllegalStateException(
-                        "Encountered unexpected restart strategy: " + restartStrategy);
+                        "Encountered unexpected restart strategy: " + maybeRestartStrategy.get());
             }
         } else {
             throw new IllegalArgumentException(
