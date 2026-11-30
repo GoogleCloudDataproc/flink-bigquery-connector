@@ -99,7 +99,7 @@ abstract class BaseWriter<IN> implements SinkWriter<IN> {
     private BigQuerySchemaProvider schemaProvider;
     private ProtoSchema protoSchema;
     private boolean firstWritePostConstructor = true;
-    private boolean tableCheckedBeforeAppend;
+    boolean tableCheckedBeforeAppend;
 
     final CreateTableOptions createTableOptions;
     final boolean fatalizeSerializer;
