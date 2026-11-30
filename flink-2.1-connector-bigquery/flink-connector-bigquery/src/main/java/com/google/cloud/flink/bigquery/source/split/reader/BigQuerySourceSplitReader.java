@@ -188,7 +188,6 @@ public class BigQuerySourceSplitReader implements SplitReader<GenericRecord, Big
                         // this will happen only the first time we read from a particular stream
                         avroSchema =
                                 new Schema.Parser().parse(response.getAvroSchema().getSchema());
-                        recordReader = GenericRecordReader.create(avroSchema);
                     } else {
                         throw new IllegalArgumentException(
                                 "Avro schema not initialized and not available in the response.");
