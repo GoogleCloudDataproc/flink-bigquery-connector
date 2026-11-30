@@ -633,7 +633,10 @@ public class BigQueryDynamicTableFactoryTest {
         BigQueryDynamicTableSource source =
                 new BigQueryDynamicTableSource(
                         getConnectorOptions(), SCHEMA.toPhysicalRowDataType(), null);
-        for (long limit : new long[] {(long) Integer.MAX_VALUE + 1, 1L << 32, Long.MAX_VALUE}) {
+        for (long limit :
+                new long[] {
+                    (long) Integer.MAX_VALUE + 1, 1L << 32, (1L << 32) + 10, Long.MAX_VALUE
+                }) {
             source.applyLimit(limit);
             assertThat(source.getReadOptions().getLimit()).isEqualTo(Optional.empty());
         }

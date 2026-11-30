@@ -199,6 +199,7 @@ public class BigQueryDynamicTableSource
             LOG.warn("Ignoring the negative limit {}; keeping the current read limit.", limit);
             return;
         }
+        // Flink keeps its final limit; wrapping to a smaller source limit would lose rows.
         this.readOptions =
                 this.readOptions
                         .toBuilder()
