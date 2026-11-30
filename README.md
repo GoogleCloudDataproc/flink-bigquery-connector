@@ -521,8 +521,28 @@ BigQuerySource<GenericRecord> source =
 
 ### Bounded Source In Table API
 
-The Table API source supports projection push-down, limit push-down, filter
-push-down, and partition push-down.
+The Table API source supports projection push-down, limit push-down, and filter
+push-down. It supports partition push-down only for tables partitioned by a `DATE`
+column with `DAY` granularity in BigQuery. The Flink column must have type `DATE`,
+and the Flink DDL must declare `PARTITIONED BY` with only that column. Each of these
+partitions contains one date value, so Flink can safely replace the partition
+predicate with the selected dates.
+
+Tables without Flink partition keys skip the partition metadata lookup. For tables
+with partition keys, the factory reads the metadata once per source creation. If
+the lookup fails, it logs a warning and falls back to filter push-down. A socket
+read timeout also falls back; interruption and cancellation still fail planning.
+
+Known limitation: a table with an `__UNPARTITIONED__` partition fails planning.
+This partition can hold dates outside BigQuery's supported partition range. The
+connector does not support converting it to a Flink partition value.
+
+For `TIMESTAMP` and `DATETIME` partitions, `DATE` partitions with `MONTH` or `YEAR`
+granularity, and integer-range partitions, the source uses filter push-down instead.
+A partition can contain many column values, so testing only its start value can
+exclude matching rows. The connector sends supported filters as the BigQuery
+Storage Read API row restriction. BigQuery uses these filters to prune partitions
+while keeping the exact row predicate. Unsupported filters remain in Flink.
 
 ```java
 // Note: Users must create and register a catalog table before reading and writing to them.
