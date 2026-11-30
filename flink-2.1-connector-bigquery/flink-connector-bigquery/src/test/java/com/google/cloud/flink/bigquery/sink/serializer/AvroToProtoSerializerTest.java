@@ -58,7 +58,6 @@ public class AvroToProtoSerializerTest {
 
     // ---------- Test the Helper Functions --------------
 
-    /** Test for a valid Json Value. */
     @Test
     public void testAllJsonValueTypes() {
         for (String value :
@@ -101,6 +100,7 @@ public class AvroToProtoSerializerTest {
         }
     }
 
+    /** Test for a valid Json Value. */
     @Test
     public void testValidJsonConversion() {
         Object value = "{\"name\": \"test_value\", \"value\": \"value\"}";
