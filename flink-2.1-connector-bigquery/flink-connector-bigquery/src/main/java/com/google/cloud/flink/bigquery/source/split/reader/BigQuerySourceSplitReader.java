@@ -195,6 +195,9 @@ public class BigQuerySourceSplitReader implements SplitReader<GenericRecord, Big
                     }
                 }
                 Long decodeStart = System.currentTimeMillis();
+                if (recordReader == null) {
+                    recordReader = GenericRecordReader.create(avroSchema);
+                }
                 List<GenericRecord> recordList = recordReader.processRows(response.getAvroRows());
                 Long decodeTimeMS = System.currentTimeMillis() - decodeStart;
                 LOG.debug(
