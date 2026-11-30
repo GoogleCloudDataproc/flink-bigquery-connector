@@ -349,6 +349,7 @@ public class BigQueryDynamicTableSource
             Optional<TablePartitionInfo> partitionInfo,
             List<Map<String, String>> remainingPartitions) {
         if (remainingPartitions.isEmpty()) {
+            // Flink removed the partition predicates, so an empty selection must read nothing.
             return "FALSE";
         }
         /**

@@ -53,6 +53,7 @@ import com.google.cloud.flink.bigquery.table.config.BigQueryConnectorOptions;
 import org.apache.avro.Schema;
 import org.assertj.core.api.Assertions;
 import org.junit.Test;
+import org.mockito.Mockito;
 
 import java.io.IOException;
 import java.time.Instant;
@@ -79,6 +80,32 @@ public class BigQueryDynamicTableFactoryTest {
                             Column.physical("eee", DataTypes.TIMESTAMP(3))),
                     Collections.emptyList(),
                     UniqueConstraint.primaryKey("name", Arrays.asList("bbb", "aaa")));
+
+    @Test
+    public void testEmptySelectionAlwaysReadsNoRows() {
+        for (String restriction : new String[] {"", "a = 1 OR b = 2"}) {
+            BigQueryDynamicTableSource source =
+                    Mockito.spy(
+                            new BigQueryDynamicTableSource(
+                                    BigQueryReadOptions.builder()
+                                            .setBigQueryConnectOptions(
+                                                    Mockito.mock(BigQueryConnectOptions.class))
+                                            .setRowRestriction(restriction)
+                                            .build(),
+                                    DataTypes.ROW(
+                                            DataTypes.FIELD("a", DataTypes.INT()),
+                                            DataTypes.FIELD("b", DataTypes.INT())),
+                                    1));
+            Mockito.doReturn(Optional.empty()).when(source).retrievePartitionInfo();
+            source.applyPartitions(Collections.emptyList());
+            assertEquals("FALSE", source.getReadOptions().getRowRestriction());
+            assertEquals(
+                    "FALSE",
+                    ((BigQueryDynamicTableSource) source.copy())
+                            .getReadOptions()
+                            .getRowRestriction());
+        }
+    }
 
     @Test
     public void testBigQuerySourceCommonProperties() throws IOException {
