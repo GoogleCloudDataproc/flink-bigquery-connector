@@ -104,8 +104,9 @@ public class BigQueryConnectorOptions {
 
     /**
      * [OPTIONAL, Read Configuration] Integer value enabling projected, incremental Avro decoding,
-     * with at most this many decoded rows per fetch. The decoder skips the fields outside the
-     * projected columns. Values above 10000 log a memory-use warning but are not rejected.<br>
+     * with at most this many decoded rows per fetch. The decoder skips fields outside {@code
+     * avroDecodePaths}, or {@code columnNames} when that list is empty. Values above 10000 log a
+     * memory-use warning but are not rejected.<br>
      * Default: 0 - The existing decoder and fetch behavior are used.
      */
     public static final ConfigOption<Integer> AVRO_PROJECTED_BATCH_SIZE =
@@ -114,7 +115,8 @@ public class BigQueryConnectorOptions {
                     .defaultValue(0)
                     .withDescription(
                             "Opt in to projected Avro decoding with at most this many decoded rows"
-                                    + " per fetch. Zero preserves legacy decoding. Values above"
+                                    + " per fetch. The decoder keeps avroDecodePaths, or columnNames when that list"
+                                    + " is empty. Zero preserves legacy decoding. Values above"
                                     + " 10000 trigger a memory-use warning but are not rejected.");
 
     /**

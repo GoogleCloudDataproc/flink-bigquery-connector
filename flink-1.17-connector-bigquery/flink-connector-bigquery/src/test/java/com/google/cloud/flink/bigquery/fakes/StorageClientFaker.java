@@ -21,7 +21,9 @@ import org.apache.flink.util.function.SerializableFunction;
 
 import com.google.api.core.ApiFuture;
 import com.google.api.core.ApiFutures;
+import com.google.api.gax.grpc.GrpcStatusCode;
 import com.google.api.gax.rpc.ApiException;
+import com.google.api.gax.rpc.ApiExceptionFactory;
 import com.google.api.gax.rpc.StatusCode;
 import com.google.api.services.bigquery.model.TableFieldSchema;
 import com.google.api.services.bigquery.model.TableSchema;
@@ -55,6 +57,7 @@ import com.google.cloud.flink.bigquery.services.TablePartitionInfo;
 import com.google.cloud.flink.bigquery.services.TablePartitionInfo.PartitionType;
 import com.google.cloud.flink.bigquery.source.config.BigQueryReadOptions;
 import com.google.protobuf.ByteString;
+import io.grpc.Status;
 import org.apache.avro.Schema;
 import org.apache.avro.generic.GenericDatumWriter;
 import org.apache.avro.generic.GenericRecord;
@@ -327,9 +330,12 @@ public class StorageClientFaker {
             @Override
             public T next() {
                 if (random.nextDouble() * 100 < errorPercentage) {
-                    throw new RuntimeException(
-                            "Faulty iterator has failed, it will happen with a chance of: "
-                                    + errorPercentage);
+                    throw ApiExceptionFactory.createException(
+                            new RuntimeException(
+                                    "Faulty iterator has failed, it will happen with a chance of: "
+                                            + errorPercentage),
+                            GrpcStatusCode.of(Status.Code.UNAVAILABLE),
+                            true);
                 }
                 return realIterator.next();
             }
