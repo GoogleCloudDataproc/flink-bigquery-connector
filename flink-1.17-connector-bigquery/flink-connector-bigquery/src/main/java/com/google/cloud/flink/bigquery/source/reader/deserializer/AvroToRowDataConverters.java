@@ -373,7 +373,9 @@ public class AvroToRowDataConverters {
         final AvroToRowDataConverter elementConverter =
                 createNullableConverter(
                         arrayType.getElementType(),
-                        schema == null ? null : schema.getElementType());
+                        schema != null && schema.getType() == org.apache.avro.Schema.Type.ARRAY
+                                ? schema.getElementType()
+                                : null);
         final Class<?> elementClass =
                 LogicalTypeUtils.toInternalConversionClass(arrayType.getElementType());
 
@@ -399,7 +401,9 @@ public class AvroToRowDataConverters {
         final AvroToRowDataConverter valueConverter =
                 createNullableConverter(
                         AvroSchemaConvertor.extractValueTypeToAvroMap(type),
-                        schema == null ? null : schema.getValueType());
+                        schema != null && schema.getType() == org.apache.avro.Schema.Type.MAP
+                                ? schema.getValueType()
+                                : null);
 
         return avroObject -> {
             // build the message only on failure: it prints the whole map

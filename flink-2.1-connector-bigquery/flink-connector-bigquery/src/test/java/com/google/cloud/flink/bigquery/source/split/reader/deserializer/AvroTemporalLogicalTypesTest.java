@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 Google Inc.
+ * Copyright (C) 2024 Google Inc.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -240,6 +240,26 @@ public class AvroTemporalLogicalTypesTest {
         assertThrows(
                 BigQueryConnectorException.class,
                 () -> deserializer(new TimeType(3)).deserialize(timeInput));
+    }
+
+    @Test
+    public void preservesWrongShapeArrayAndMapErrors() throws Exception {
+        Schema schema = record("wrongShape", Schema.create(Schema.Type.STRING));
+        GenericRecord input = new GenericData.Record(schema);
+        input.put("value", "not a collection");
+        LogicalType[] types = {
+            new ArrayType(new TimestampType(3)),
+            new MapType(new VarCharType(), new TimestampType(3))
+        };
+        for (LogicalType type : types) {
+            BigQueryConnectorException error =
+                    assertThrows(
+                            BigQueryConnectorException.class,
+                            () -> deserializer(type).deserialize(input));
+            assertTrue(error.getCause() instanceof IllegalArgumentException);
+            assertTrue(error.getCause().getMessage().contains("Unexpected Avro object"));
+            assertTrue(error.getCause().getMessage().contains(type.getTypeRoot().name()));
+        }
     }
 
     private static Schema temporalSchema(String unit) {
