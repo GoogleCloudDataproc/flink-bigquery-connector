@@ -219,7 +219,7 @@ public class AvroToProtoSerializer extends BigQueryProtoSerializer<GenericRecord
             if (fieldDescriptor == null) {
                 continue;
             }
-            @Nullable Object value = element.get(field.name());
+            @Nullable Object value = element.get(field.pos());
             if (value == null) {
                 if (fieldDescriptor.isRequired()) {
                     throw new IllegalArgumentException(

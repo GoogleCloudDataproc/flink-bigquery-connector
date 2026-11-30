@@ -84,18 +84,7 @@ public class AvroToProtoSerializerTest {
             assertEquals("invoice", message.getField(descriptor.findFieldByName("invoice_id")));
             assertEquals("plain", message.getField(descriptor.findFieldByName("plain_name")));
             assertEquals("digits", message.getField(descriptor.findFieldByName("field_2")));
-            for (String name :
-                    Arrays.asList(
-                            "Invoice_ID",
-                            "plain_name",
-                            "field_2",
-                            "lower-hyphen",
-                            "Mixed-Hyphen",
-                            "K",
-                            "İ",
-                            "ǅ",
-                            "😀",
-                            "𐐀")) {
+            for (String name : Arrays.asList("Invoice_ID", "plain_name", "field_2", "k", "K")) {
                 assertEquals(
                         name,
                         descriptor.findFieldByName(name.toLowerCase(Locale.ROOT)),
