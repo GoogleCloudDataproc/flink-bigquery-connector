@@ -175,6 +175,9 @@ public class BigQueryDynamicTableFactory
         // Flink removes partition predicates, so each listed value must cover exactly one DATE.
         RowType physicalType = (RowType) context.getPhysicalRowDataType().getLogicalType();
         List<String> partitionKeys = context.getCatalogTable().getPartitionKeys();
+        if (partitionKeys.isEmpty()) {
+            return source;
+        }
         Optional<TablePartitionInfo> partitionInfo;
         try {
             partitionInfo = source.retrievePartitionInfo();
@@ -225,8 +228,7 @@ public class BigQueryDynamicTableFactory
                 || physicalType.getTypeAt(fieldIndex).getTypeRoot() != LogicalTypeRoot.DATE) {
             return false;
         }
-        return partitionKeys.isEmpty()
-                || partitionKeys.equals(Collections.singletonList(info.getColumnName()));
+        return partitionKeys.equals(Collections.singletonList(info.getColumnName()));
     }
 
     static void setTestingServices(SerializableSupplier<BigQueryServices> testingServices) {

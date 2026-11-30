@@ -20,9 +20,14 @@ import org.apache.flink.api.dag.Transformation;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.streaming.api.transformations.SourceTransformation;
 import org.apache.flink.table.api.DataTypes;
+import org.apache.flink.table.api.Schema;
 import org.apache.flink.table.api.bridge.java.StreamTableEnvironment;
+import org.apache.flink.table.catalog.CatalogTable;
+import org.apache.flink.table.catalog.ResolvedCatalogTable;
 import org.apache.flink.table.catalog.ResolvedSchema;
 import org.apache.flink.table.connector.source.abilities.SupportsPartitionPushDown;
+import org.apache.flink.table.factories.DynamicTableFactory;
+import org.apache.flink.table.factories.FactoryUtil;
 import org.apache.flink.table.factories.utils.FactoryMocks;
 import org.apache.flink.table.types.DataType;
 
@@ -118,6 +123,20 @@ public class BigQueryPartitionPushDownTest {
                                 "DATE",
                                 Collections.emptyList(),
                                 "p > DATE '2026-01-15'"))
+                .isEqualTo("(p > '2026-01-15')");
+    }
+
+    @Test
+    public void testUnpartitionedDdlSkipsMetadataLookup() {
+        assertThat(
+                        planRestriction(
+                                StandardSQLTypeName.DATE,
+                                PartitionType.DAY,
+                                "DATE",
+                                Collections.emptyList(),
+                                "p > DATE '2026-01-15'",
+                                new AssertionError("Unpartitioned DDL must not look up metadata"),
+                                ""))
                 .isEqualTo("(p > '2026-01-15')");
     }
 
@@ -250,7 +269,7 @@ public class BigQueryPartitionPushDownTest {
                                         Collections.emptyList(),
                                         "p > DATE '2026-01-15'",
                                         new AssertionError("fatal lookup error")))
-                .hasRootCauseInstanceOf(AssertionError.class)
+                .isInstanceOf(AssertionError.class)
                 .hasStackTraceContaining("fatal lookup error");
     }
 
@@ -328,18 +347,38 @@ public class BigQueryPartitionPushDownTest {
         options.put("dataset", "dataset");
         options.put("table", "table");
         options.put("test.enabled", "true");
+        ResolvedSchema schema =
+                ResolvedSchema.physical(
+                        new String[] {"id", "p"}, new DataType[] {DataTypes.BIGINT(), columnType});
+        List<String> keys =
+                partitionKeys.isEmpty()
+                        ? Collections.emptyList()
+                        : Arrays.asList(partitionKeys.split(", "));
+        CatalogTable catalogTable =
+                CatalogTable.newBuilder()
+                        .schema(Schema.newBuilder().fromResolvedSchema(schema).build())
+                        .partitionKeys(keys)
+                        .options(options)
+                        .build();
+        DynamicTableFactory.Context context = FactoryMocks.createTableContext(schema, options);
         BigQueryDynamicTableSource factorySource =
                 (BigQueryDynamicTableSource)
-                        FactoryMocks.createTableSource(
-                                ResolvedSchema.physical(
-                                        new String[] {"id", "p"},
-                                        new DataType[] {DataTypes.BIGINT(), columnType}),
-                                options);
+                        new BigQueryDynamicTableFactory()
+                                .createDynamicTableSource(
+                                        new FactoryUtil.DefaultDynamicTableContext(
+                                                context.getObjectIdentifier(),
+                                                new ResolvedCatalogTable(catalogTable, schema),
+                                                Collections.emptyMap(),
+                                                context.getConfiguration(),
+                                                context.getClassLoader(),
+                                                context.isTemporary()));
+        assertThat(partitionInfoLookups.get()).isEqualTo(keys.isEmpty() ? 0 : 1);
         boolean exact =
                 lookupFailure == null
                         && type == StandardSQLTypeName.DATE
                         && grain == PartitionType.DAY
-                        && flinkType.equals("DATE");
+                        && flinkType.equals("DATE")
+                        && keys.equals(Collections.singletonList("p"));
         assertThat(factorySource instanceof SupportsPartitionPushDown).isEqualTo(exact);
         if (exact && partitionKeys.equals("p")) {
             SupportsPartitionPushDown partitioned =
@@ -363,9 +402,9 @@ public class BigQueryPartitionPushDownTest {
         tableEnv.executeSql(
                 "CREATE TABLE bq (id BIGINT, p "
                         + flinkType
-                        + ") PARTITIONED BY ("
-                        + partitionKeys
-                        + ") WITH ("
+                        + ") "
+                        + (partitionKeys.isEmpty() ? "" : "PARTITIONED BY (" + partitionKeys + ") ")
+                        + "WITH ("
                         + "'connector'='bigquery', 'project'='project', 'dataset'='dataset', 'table'='table', 'test.enabled'='true')");
         Transformation<?> transformation =
                 tableEnv.toDataStream(tableEnv.sqlQuery("SELECT id FROM bq WHERE " + predicate))
@@ -379,6 +418,7 @@ public class BigQueryPartitionPushDownTest {
                         .map(s -> (BigQuerySource<?>) s)
                         .findFirst()
                         .orElseThrow(() -> new AssertionError("BigQuery source not found"));
+        assertThat(partitionInfoLookups.get()).isEqualTo(keys.isEmpty() ? 0 : 2);
         assertThat(source.getReadOptions().getColumnNames()).containsExactly("id");
         return source.getReadOptions().getRowRestriction();
     }
