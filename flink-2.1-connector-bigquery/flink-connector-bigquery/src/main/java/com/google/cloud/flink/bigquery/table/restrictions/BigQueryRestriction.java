@@ -234,7 +234,7 @@ public class BigQueryRestriction {
     /**
      * Resolves a top-level or nested field reference to a BigQuery column path.
      *
-     * <p>Nested field references are returned as dotted paths, e.g. {@code address.city}
+     * <p>Nested field references are returned as quoted dotted paths, e.g. {@code `address`.`city`}
      */
     private static Optional<String> toColumnPath(Expression expr) {
         if (expr instanceof FieldReferenceExpression) {
