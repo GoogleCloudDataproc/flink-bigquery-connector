@@ -64,6 +64,22 @@ public class BigQuerySchemaProviderTest {
     }
 
     @Test
+    public void testArrayOfRecordsDefaultDoesNotBecomeElementDefault() {
+        Schema schema =
+                getAvroSchemaFromFieldString(
+                        "\"fields\":[{\"name\":\"items\",\"type\":{\"type\":\"array\",\"items\":"
+                                + "{\"type\":\"record\",\"name\":\"item\",\"fields\":["
+                                + "{\"name\":\"a\",\"type\":\"long\",\"default\":7}]}},\"default\":[{\"a\":1}]}]");
+        FieldDescriptor field =
+                new BigQuerySchemaProviderImpl(schema).getDescriptor().findFieldByName("items");
+        assertTrue(field.isRepeated());
+        assertFalse(field.hasDefaultValue());
+        FieldDescriptor nested = field.getMessageType().findFieldByName("a");
+        assertEquals(FieldDescriptor.Type.INT64, nested.getType());
+        assertEquals(7L, nested.getDefaultValue());
+    }
+
+    @Test
     public void testUnionWithNonNullDefault() {
         Schema schema =
                 getAvroSchemaFromFieldString(
