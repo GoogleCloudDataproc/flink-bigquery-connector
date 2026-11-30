@@ -350,6 +350,8 @@ abstract class BaseWriter<IN> implements SinkWriter<IN> {
             try {
                 changeType = cdcChangeTypeProvider.getChangeType(element);
                 sequenceNumber = serializer.extractSequenceNumber(element, cdcSequenceField);
+            } catch (UnsupportedOperationException e) {
+                throw e;
             } catch (RuntimeException e) {
                 throw new BigQuerySerializationException("Unable to serialize CDC metadata", e);
             }

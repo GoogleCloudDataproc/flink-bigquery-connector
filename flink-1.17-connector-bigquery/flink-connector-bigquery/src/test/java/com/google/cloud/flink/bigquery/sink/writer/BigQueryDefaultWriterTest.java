@@ -49,6 +49,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -84,16 +85,20 @@ public class BigQueryDefaultWriterTest {
             for (boolean invalidSequence : new boolean[] {false, true}) {
                 BigQueryProtoSerializer<Object> serializer =
                         Mockito.mock(BigQueryProtoSerializer.class);
+                RuntimeException metadataError =
+                        invalidSequence
+                                ? new ClassCastException("bad sequence")
+                                : new IllegalArgumentException("bad change type");
                 CdcChangeTypeProvider<Object> provider =
                         record -> {
                             if (!invalidSequence) {
-                                throw new IllegalArgumentException("bad change type");
+                                throw metadataError;
                             }
                             return "UPSERT";
                         };
                 if (invalidSequence) {
                     Mockito.when(serializer.extractSequenceNumber(Mockito.any(), Mockito.eq("seq")))
-                            .thenThrow(new ClassCastException("bad sequence"));
+                            .thenThrow(metadataError);
                 }
                 BigQueryDefaultWriter<Object> writer =
                         new BigQueryDefaultWriter<>(
@@ -115,11 +120,58 @@ public class BigQueryDefaultWriterTest {
                                     BigQueryConnectorException.class,
                                     () -> writer.write(new Object(), null));
                     assertTrue(error.getCause() instanceof BigQuerySerializationException);
-                    assertTrue(error.getCause().getCause() instanceof RuntimeException);
+                    assertSame(metadataError, error.getCause().getCause());
                 } else {
                     writer.write(new Object(), null);
                     assertEquals(0, writer.getProtoRows().getSerializedRowsCount());
                 }
+            }
+        }
+    }
+
+    @Test
+    public void testUnsupportedCdcMetadataFailsTheJob() throws Exception {
+        for (boolean fatal : new boolean[] {false, true}) {
+            for (boolean unsupportedSequence : new boolean[] {false, true}) {
+                BigQueryProtoSerializer<Object> serializer =
+                        Mockito.mock(BigQueryProtoSerializer.class, Mockito.CALLS_REAL_METHODS);
+                UnsupportedOperationException unsupported =
+                        new UnsupportedOperationException("CDC unsupported");
+                if (unsupportedSequence) {
+                    Mockito.when(serializer.extractSequenceNumber(Mockito.any(), Mockito.isNull()))
+                            .thenThrow(unsupported);
+                }
+                CdcChangeTypeProvider<Object> provider =
+                        record -> {
+                            if (!unsupportedSequence) {
+                                throw unsupported;
+                            }
+                            return "UPSERT";
+                        };
+                BigQueryDefaultWriter<Object> writer =
+                        new BigQueryDefaultWriter<>(
+                                "/projects/project/datasets/dataset/tables/table",
+                                Mockito.mock(BigQueryConnectOptions.class),
+                                TestBigQuerySchemas.getSimpleRecordSchema(),
+                                serializer,
+                                null,
+                                fatal,
+                                128,
+                                "traceId",
+                                true,
+                                null,
+                                provider,
+                                mockInitContext);
+                UnsupportedOperationException error =
+                        assertThrows(
+                                UnsupportedOperationException.class,
+                                () -> writer.write(new Object(), null));
+                if (!unsupportedSequence) {
+                    assertSame(unsupported, error);
+                }
+                assertEquals(0, writer.getProtoRows().getSerializedRowsCount());
+                Mockito.verify(serializer, Mockito.never())
+                        .serializeWithCdc(Mockito.any(), Mockito.any(), Mockito.any());
             }
         }
     }
