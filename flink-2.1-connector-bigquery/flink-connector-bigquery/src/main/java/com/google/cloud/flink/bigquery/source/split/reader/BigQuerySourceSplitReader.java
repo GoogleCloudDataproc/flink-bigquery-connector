@@ -162,9 +162,6 @@ public class BigQuerySourceSplitReader implements SplitReader<GenericRecord, Big
 
     @Override
     public RecordsWithSplitIds<GenericRecord> fetch() throws IOException {
-        synchronized (backOffLock) {
-            wakeUpRequested = false;
-        }
         if (closed) {
             throw new IllegalStateException("Can't fetch records from a closed split reader.");
         }
@@ -365,12 +362,16 @@ public class BigQuerySourceSplitReader implements SplitReader<GenericRecord, Big
     void backOff(long millis) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
         synchronized (backOffLock) {
-            while (!wakeUpRequested) {
-                long remaining = deadline - System.nanoTime();
-                if (remaining <= 0) {
-                    return;
+            try {
+                while (!wakeUpRequested) {
+                    long remaining = deadline - System.nanoTime();
+                    if (remaining <= 0) {
+                        return;
+                    }
+                    TimeUnit.NANOSECONDS.timedWait(backOffLock, remaining);
                 }
-                TimeUnit.NANOSECONDS.timedWait(backOffLock, remaining);
+            } finally {
+                wakeUpRequested = false;
             }
         }
     }

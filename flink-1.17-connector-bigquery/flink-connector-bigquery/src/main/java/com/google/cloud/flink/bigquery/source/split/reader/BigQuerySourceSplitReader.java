@@ -163,13 +163,11 @@ public class BigQuerySourceSplitReader implements SplitReader<GenericRecord, Big
     private boolean wakeUpRequested = false;
     // guarded by backOffLock
     private boolean inBackOff = false;
+    private boolean wakeUpInterruptedFetch = false;
 
     @Override
     public RecordsWithSplitIds<GenericRecord> fetch() throws IOException {
         fetchThread = Thread.currentThread();
-        synchronized (backOffLock) {
-            wakeUpRequested = false;
-        }
         try {
             if (closed) {
                 throw new IllegalStateException("Can't fetch records from a closed split reader.");
@@ -381,6 +379,9 @@ public class BigQuerySourceSplitReader implements SplitReader<GenericRecord, Big
         synchronized (backOffLock) {
             inBackOff = true;
             try {
+                if (wakeUpInterruptedFetch) {
+                    Thread.interrupted();
+                }
                 while (!wakeUpRequested) {
                     long remaining = deadline - System.nanoTime();
                     if (remaining <= 0) {
@@ -398,6 +399,8 @@ public class BigQuerySourceSplitReader implements SplitReader<GenericRecord, Big
                 }
             } finally {
                 inBackOff = false;
+                wakeUpRequested = false;
+                wakeUpInterruptedFetch = false;
             }
         }
     }
@@ -431,6 +434,7 @@ public class BigQuerySourceSplitReader implements SplitReader<GenericRecord, Big
             // we capture the thread fetching to interrupt the sleep of the fake client
             Thread t = fetchThread;
             if (t != null) {
+                wakeUpInterruptedFetch = true;
                 t.interrupt();
             }
         }

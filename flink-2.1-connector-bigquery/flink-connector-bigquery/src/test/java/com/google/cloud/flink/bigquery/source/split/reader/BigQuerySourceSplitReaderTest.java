@@ -147,6 +147,30 @@ public class BigQuerySourceSplitReaderTest {
     }
 
     @Test
+    public void testWakeUpBeforeFetchEndsTheNextRetryDelay() throws Exception {
+        BigQuerySourceSplitReader reader =
+                readerWithFailingStream(
+                        StorageClientFaker.apiException(
+                                StatusCode.Code.UNAVAILABLE, "connection reset"));
+        reader.wakeUp();
+        Mockito.doAnswer(
+                        invocation -> {
+                            reader.backOff(TimeUnit.MINUTES.toMillis(5));
+                            return null;
+                        })
+                .when(reader)
+                .backOff(1000L);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            assertThat(executor.submit(reader::fetch).get(10, TimeUnit.SECONDS).nextSplit())
+                    .isNull();
+        } finally {
+            executor.shutdownNow();
+            reader.close();
+        }
+    }
+
+    @Test
     public void testWakeUpEndsTheRetryDelay() throws Exception {
         BigQuerySourceSplitReader reader =
                 readerWithFailingStream(
