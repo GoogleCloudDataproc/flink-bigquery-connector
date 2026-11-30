@@ -1493,6 +1493,36 @@ public class RowDataToProtoSerializerTest {
     }
 
     @Test
+    public void testArraysOfSmallIntegers() throws Exception {
+        LogicalType logicalType =
+                DataTypes.ROW(
+                                DataTypes.FIELD(
+                                        "tinyints",
+                                        DataTypes.ARRAY(DataTypes.TINYINT().notNull()).notNull()),
+                                DataTypes.FIELD(
+                                        "smallints",
+                                        DataTypes.ARRAY(DataTypes.SMALLINT().notNull()).notNull()))
+                        .notNull()
+                        .getLogicalType();
+        Schema avroSchema = BigQueryTableSchemaProvider.getAvroSchemaFromLogicalSchema(logicalType);
+        BigQuerySchemaProvider provider = new BigQuerySchemaProviderImpl(avroSchema);
+        RowDataToProtoSerializer serializer = new RowDataToProtoSerializer(logicalType);
+        serializer.init(provider);
+        GenericRowData row =
+                GenericRowData.of(
+                        new GenericArrayData(new byte[] {Byte.MIN_VALUE, 0, Byte.MAX_VALUE}),
+                        new GenericArrayData(new short[] {Short.MIN_VALUE, 0, Short.MAX_VALUE}));
+        Descriptor descriptor = provider.getDescriptor();
+        DynamicMessage message = DynamicMessage.parseFrom(descriptor, serializer.serialize(row));
+        assertEquals(
+                Arrays.asList(-128L, 0L, 127L),
+                message.getField(descriptor.findFieldByName("tinyints")));
+        assertEquals(
+                Arrays.asList(-32768L, 0L, 32767L),
+                message.getField(descriptor.findFieldByName("smallints")));
+    }
+
+    @Test
     public void testSmallIntConversionToByteStringCorrectly() {
         LogicalType logicalType = tinyIntSmallIntIntRowType();
         GenericRowData row = new GenericRowData(3);

@@ -153,7 +153,7 @@ public class RowDataToProtoSerializer extends BigQueryProtoSerializer<RowData> {
         if (longValue == null) {
             throw new IllegalArgumentException(
                     String.format(
-                            "Cannot convert sequence field '%s' to Long. Supported: BIGINT, INT, TIMESTAMP.",
+                            "Cannot convert sequence field '%s' to Long. Supported: BIGINT, INT, TINYINT, SMALLINT, TIMESTAMP, TIMESTAMP_LTZ.",
                             sequenceField));
         }
         return String.format("%016X", longValue);
