@@ -300,6 +300,11 @@ public class BigQuerySourceSplitReader implements SplitReader<GenericRecord, Big
                             splitsChanges.getClass()));
         }
 
+        if (readerContext.isLimitPushedDown()) {
+            long restoredRows =
+                    splitsChanges.splits().stream().mapToLong(BigQuerySourceSplit::getOffset).sum();
+            readerContext.updateReadCount(restoredRows);
+        }
         assignedSplits.addAll(splitsChanges.splits());
     }
 

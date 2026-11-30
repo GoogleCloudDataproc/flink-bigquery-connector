@@ -20,12 +20,15 @@ import org.apache.flink.api.connector.source.SourceReaderContext;
 import org.apache.flink.connector.base.source.reader.RecordsWithSplitIds;
 import org.apache.flink.connector.base.source.reader.splitreader.SplitsAddition;
 
+import com.google.api.gax.grpc.GrpcStatusCode;
+import com.google.api.gax.rpc.ApiExceptionFactory;
 import com.google.cloud.bigquery.storage.v1.ReadRowsResponse;
 import com.google.cloud.flink.bigquery.fakes.StorageClientFaker;
 import com.google.cloud.flink.bigquery.services.BigQueryServices;
 import com.google.cloud.flink.bigquery.source.config.BigQueryReadOptions;
 import com.google.cloud.flink.bigquery.source.reader.BigQuerySourceReaderContext;
 import com.google.cloud.flink.bigquery.source.split.BigQuerySourceSplit;
+import io.grpc.Status;
 import org.apache.avro.Schema;
 import org.apache.avro.generic.GenericData;
 import org.apache.avro.generic.GenericRecord;
@@ -51,15 +54,25 @@ public class BigQuerySourceSplitReaderTest {
 
     @Test
     public void testLimitAcrossPartialFetchesFromRestoredOffset() throws Exception {
-        assertLimit(50L, 175, 175);
+        assertLimit(50L, 175, 125);
     }
 
     @Test
-    public void testRestoredOffsetDoesNotCountAgainstReadLimit() throws Exception {
+    public void testRestoredOffsetCountsAgainstReadLimit() throws Exception {
         assertLimit(50L, 500, 250);
     }
 
+    @Test
+    public void testFailedFetchDoesNotChangeReadCount() throws Exception {
+        assertLimit(50L, 175, 125, true);
+    }
+
     private void assertLimit(long restoredOffset, int limit, int expectedCount) throws Exception {
+        assertLimit(restoredOffset, limit, expectedCount, false);
+    }
+
+    private void assertLimit(long restoredOffset, int limit, int expectedCount, boolean failFirst)
+            throws Exception {
         String schemaString = StorageClientFaker.SIMPLE_AVRO_SCHEMA_STRING;
         Schema schema = new Schema.Parser().parse(schemaString);
         List<GenericRecord> expected = new ArrayList<>();
@@ -75,10 +88,12 @@ public class BigQuerySourceSplitReaderTest {
         BigQueryReadOptions options =
                 StorageClientFaker.createReadOptions(300, 1, schemaString)
                         .toBuilder()
-                        .setMaxRecordsPerSplitFetch(100)
+                        .setMaxRecordsPerSplitFetch(failFirst ? 250 : 100)
                         .build();
         BigQuerySourceSplitReader reader =
                 Mockito.spy(new BigQuerySourceSplitReader(options, context));
+        java.util.concurrent.atomic.AtomicBoolean shouldFail =
+                new java.util.concurrent.atomic.AtomicBoolean(failFirst);
         Mockito.doAnswer(
                         invocation -> {
                             long offset = reader.offsetToFetch(invocation.getArgument(0));
@@ -96,7 +111,25 @@ public class BigQuerySourceSplitReaderTest {
                             return new BigQueryServices.BigQueryServerStream<ReadRowsResponse>() {
                                 @Override
                                 public Iterator<ReadRowsResponse> iterator() {
-                                    return responses.iterator();
+                                    Iterator<ReadRowsResponse> delegate = responses.iterator();
+                                    return new Iterator<ReadRowsResponse>() {
+                                        private int returned;
+
+                                        public boolean hasNext() {
+                                            return delegate.hasNext();
+                                        }
+
+                                        public ReadRowsResponse next() {
+                                            if (returned == 1 && shouldFail.getAndSet(false)) {
+                                                throw ApiExceptionFactory.createException(
+                                                        new RuntimeException("transient failure"),
+                                                        GrpcStatusCode.of(Status.Code.UNAVAILABLE),
+                                                        true);
+                                            }
+                                            returned++;
+                                            return delegate.next();
+                                        }
+                                    };
                                 }
 
                                 @Override
@@ -110,6 +143,10 @@ public class BigQuerySourceSplitReaderTest {
                     new SplitsAddition<>(
                             Collections.singletonList(
                                     new BigQuerySourceSplit("stream1", restoredOffset))));
+            if (failFirst) {
+                assertThat(reader.fetch().nextSplit()).isNull();
+                assertThat(context.currentReadCount()).isEqualTo(restoredOffset);
+            }
             List<Long> emitted = new ArrayList<>();
             int finished = 0;
             for (int fetch = 0; fetch < 10 && finished == 0; fetch++) {
@@ -130,7 +167,7 @@ public class BigQuerySourceSplitReaderTest {
                 expectedIds.add(index);
             }
             assertThat(emitted).containsExactlyElementsIn(expectedIds).inOrder();
-            assertThat(context.currentReadCount()).isEqualTo((long) expectedCount);
+            assertThat(context.currentReadCount()).isEqualTo(restoredOffset + expectedCount);
         } finally {
             reader.close();
         }
