@@ -87,6 +87,10 @@ public abstract class BigQueryReadOptions implements Serializable {
                 "parallelism must be set before calling getEffectivePreferredMinStreamCount()");
 
         if (getPreferredMinStreamCount() != null) {
+            Preconditions.checkState(
+                    getPreferredMinStreamCount() <= getEffectiveMaxStreamCount(),
+                    "The preferred min number of streams should not exceed the effective max"
+                            + " number of streams.");
             return getPreferredMinStreamCount();
         }
         if (getMaxStreamCount() == 0) {

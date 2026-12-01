@@ -77,6 +77,15 @@ public class BigQueryReadOptionsTest {
     }
 
     @Test(expected = IllegalStateException.class)
+    public void rejectsPreferredMinimumAboveDerivedMaximumOnceParallelismIsKnown() {
+        optionsBuilder()
+                .setParallelism(1)
+                .setPreferredMinStreamCount(500)
+                .build()
+                .getEffectivePreferredMinStreamCount();
+    }
+
+    @Test(expected = IllegalStateException.class)
     public void rejectsNegativePreferredMinimum() {
         optionsBuilder().setPreferredMinStreamCount(-1).build();
     }
