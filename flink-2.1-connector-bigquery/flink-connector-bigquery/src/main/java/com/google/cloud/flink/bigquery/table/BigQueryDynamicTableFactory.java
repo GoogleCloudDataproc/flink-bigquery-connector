@@ -70,6 +70,7 @@ public class BigQueryDynamicTableFactory
         additionalOptions.add(BigQueryConnectorOptions.COLUMNS_PROJECTION);
         additionalOptions.add(BigQueryConnectorOptions.AVRO_PROJECTED_BATCH_SIZE);
         additionalOptions.add(BigQueryConnectorOptions.MAX_STREAM_COUNT);
+        additionalOptions.add(BigQueryConnectorOptions.PREFERRED_MIN_STREAM_COUNT);
         additionalOptions.add(BigQueryConnectorOptions.SNAPSHOT_TIMESTAMP);
         additionalOptions.add(BigQueryConnectorOptions.CREDENTIALS_ACCESS_TOKEN);
         additionalOptions.add(BigQueryConnectorOptions.CREDENTIALS_FILE);
@@ -115,6 +116,7 @@ public class BigQueryDynamicTableFactory
         forwardOptions.add(BigQueryConnectorOptions.COLUMNS_PROJECTION);
         forwardOptions.add(BigQueryConnectorOptions.AVRO_PROJECTED_BATCH_SIZE);
         forwardOptions.add(BigQueryConnectorOptions.MAX_STREAM_COUNT);
+        forwardOptions.add(BigQueryConnectorOptions.PREFERRED_MIN_STREAM_COUNT);
         forwardOptions.add(BigQueryConnectorOptions.SNAPSHOT_TIMESTAMP);
         forwardOptions.add(BigQueryConnectorOptions.CREDENTIALS_ACCESS_TOKEN);
         forwardOptions.add(BigQueryConnectorOptions.CREDENTIALS_FILE);
@@ -154,7 +156,8 @@ public class BigQueryDynamicTableFactory
                 FactoryUtil.createTableFactoryHelper(this, context);
 
         BigQueryTableConfigurationProvider configProvider =
-                new BigQueryTableConfigurationProvider(helper.getOptions());
+                new BigQueryTableConfigurationProvider(
+                        helper.getOptions(), context.getConfiguration());
         helper.validate();
 
         Boolean viewsEnabled = helper.getOptions().get(BigQueryConnectorOptions.VIEWS_ENABLED);

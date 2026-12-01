@@ -2,6 +2,8 @@
 
 ## Next
 
+* Add optional `read.streams.preferred-min-count` and Flink configuration default `table.exec.bigquery.preferred-min-stream-count` to request a preferred minimum Storage Read stream count independently of the maximum. Table options take precedence. Existing defaults and maximum stream counts are unchanged.
+
 * Support indirect writes in DataStream and Table/SQL API using BigQuery Load Jobs via GCS staging, including support for large workloads (>15 TB) and configurable job project.
 * Support querying BigQuery views in Flink Table/SQL API.
 * Support BigQuery upsert in Flink 2.1 and add integration tests for Flink 2.1.

@@ -17,6 +17,7 @@
 package com.google.cloud.flink.bigquery.table.config;
 
 import org.apache.flink.annotation.Internal;
+import org.apache.flink.configuration.Configuration;
 import org.apache.flink.configuration.ReadableConfig;
 import org.apache.flink.connector.base.DeliveryGuarantee;
 import org.apache.flink.util.function.SerializableSupplier;
@@ -41,10 +42,16 @@ import java.util.stream.Collectors;
 @Internal
 public class BigQueryTableConfigurationProvider {
     private final ReadableConfig config;
+    private final ReadableConfig flinkConfig;
     private Optional<SerializableSupplier<BigQueryServices>> testingServices = Optional.empty();
 
     public BigQueryTableConfigurationProvider(ReadableConfig config) {
+        this(config, new Configuration());
+    }
+
+    public BigQueryTableConfigurationProvider(ReadableConfig config, ReadableConfig flinkConfig) {
         this.config = config;
+        this.flinkConfig = flinkConfig;
     }
 
     public BigQueryTableConfigurationProvider withTestingServices(
@@ -147,11 +154,21 @@ public class BigQueryTableConfigurationProvider {
         return Optional.ofNullable(config.get(BigQueryConnectorOptions.WRITE_JOB_PROJECT));
     }
 
+    public Optional<Integer> getPreferredMinStreamCount() {
+        Optional<Integer> tableValue =
+                config.getOptional(BigQueryConnectorOptions.PREFERRED_MIN_STREAM_COUNT);
+        return tableValue.isPresent()
+                ? tableValue
+                : flinkConfig.getOptional(
+                        BigQueryConnectorOptions.TABLE_EXEC_PREFERRED_MIN_STREAM_COUNT);
+    }
+
     public BigQueryReadOptions toBigQueryReadOptions() {
         return BigQueryReadOptions.builder()
                 .setSnapshotTimestampInMillis(
                         config.get(BigQueryConnectorOptions.SNAPSHOT_TIMESTAMP))
                 .setMaxStreamCount(config.get(BigQueryConnectorOptions.MAX_STREAM_COUNT))
+                .setPreferredMinStreamCount(getPreferredMinStreamCount().orElse(null))
                 .setAvroProjectedBatchSize(
                         config.get(BigQueryConnectorOptions.AVRO_PROJECTED_BATCH_SIZE))
                 .setRowRestriction(config.get(BigQueryConnectorOptions.ROW_RESTRICTION))

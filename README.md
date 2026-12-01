@@ -568,7 +568,8 @@ The connector supports a number of options to configure the source.
 | `limit`                   | Integer            | Maximum number of rows to read from source table **per task slot**. If unspecified, all rows are fetched.                                                                                                                                                                                       |
 | `maxRecordsPerSplitFetch` | Integer            | Maximum number of records to read from a split once Flink requests fetch. If unspecified, the default value used is 10000. <br/>**Note**: Configuring this number too high may cause memory pressure in the task manager, depending on the BigQuery record's size and total rows on the stream. |
 | `avroProjectedBatchSize`  | Integer            | Opt in to projected, incremental Avro decoding with at most this many decoded rows per fetch. The decoder skips the fields outside `columnNames`, and this replaces `maxRecordsPerSplitFetch` for the enabled path. If unspecified, the default value 0 keeps the existing decoder. See [Opt-in bounded Avro decoding](#opt-in-bounded-avro-decoding). |
-| `maxStreamCount`          | Integer            | Maximum read streams to open during a read session. BigQuery can return a lower number of streams than specified based on internal optimizations. If unspecified, this config is not set and BigQuery has complete control over the number of read streams created.                             |
+| `maxStreamCount`          | Integer            | Maximum read streams to open during a read session. BigQuery can return fewer streams. If unspecified or 0, the maximum is 100× the source parallelism and the preferred minimum is 3× the source parallelism. An explicit maximum is also the preferred minimum unless `preferredMinStreamCount` is set. |
+| `preferredMinStreamCount` | Integer            | Optional preferred minimum read streams, independent of `maxStreamCount`. SQL: `read.streams.preferred-min-count`. Unset preserves the derived minimum above; 0 requests no preferred minimum. Nonnegative and no greater than an explicit nonzero maximum. |
 | `rowRestriction`          | String             | BigQuery SQL query for row filter pushdown. If unspecified, all rows are fetched.                                                                                                                                                                                                               |
 | `snapshotTimeInMillis`    | Long               | Time (in milliseconds since epoch) for the BigQuery table snapshot to read. If unspecified, the latest snapshot is read.                                                                                                                                                                        |
 
@@ -633,6 +634,18 @@ BigQuery datatypes are transformed to Avro’s `GenericRecord` as follows:
 | `DATETIME`         | `STRING`                |
 | `TIME`             | `STRING`, `LONG`        |
 | `JSON`             | `STRING`                |
+
+### Independent preferred minimum read streams
+
+Set `'read.streams.preferred-min-count' = '1'` in a table's `WITH` options to request a preferred minimum of one stream while keeping its existing maximum. This is a hint, not a single-stream limit; BigQuery can return more streams up to the maximum, or fewer than the preferred minimum.
+
+For a cluster, job or SQL session default without changing each table's DDL, set `table.exec.bigquery.preferred-min-stream-count` in the Flink configuration (`flink-conf`, `TableConfig`, or SQL `SET`):
+
+```sql
+SET 'table.exec.bigquery.preferred-min-stream-count' = '1';
+```
+
+A table's explicit `read.streams.preferred-min-count` takes precedence. With neither option set, the existing stream-count request is unchanged. The DataStream API exposes the same setting as `BigQueryReadOptions.Builder.setPreferredMinStreamCount`.
 
 ### Relevant Files
 

@@ -31,6 +31,7 @@ public class BigQueryReadTableConfig extends BigQueryTableConfig {
     private final String rowRestriction;
     private final String columnProjection;
     private final Integer maxStreamCount;
+    private final Integer preferredMinStreamCount;
     private final Integer avroProjectedBatchSize;
     private final Long snapshotTimestamp;
     private final Boolean viewsEnabled;
@@ -50,6 +51,7 @@ public class BigQueryReadTableConfig extends BigQueryTableConfig {
             Boolean testMode,
             String columnProjection,
             Integer maxStreamCount,
+            Integer preferredMinStreamCount,
             String rowRestriction,
             Integer limit,
             Long snapshotTimestamp,
@@ -73,6 +75,7 @@ public class BigQueryReadTableConfig extends BigQueryTableConfig {
         this.rowRestriction = rowRestriction;
         this.limit = limit;
         this.maxStreamCount = maxStreamCount;
+        this.preferredMinStreamCount = preferredMinStreamCount;
         this.snapshotTimestamp = snapshotTimestamp;
         this.viewsEnabled = viewsEnabled;
         this.materializationProject = materializationProject;
@@ -96,6 +99,11 @@ public class BigQueryReadTableConfig extends BigQueryTableConfig {
         if (this.maxStreamCount != null) {
             tableDescriptorBuilder.option(
                     BigQueryConnectorOptions.MAX_STREAM_COUNT, this.maxStreamCount);
+        }
+        if (this.preferredMinStreamCount != null) {
+            tableDescriptorBuilder.option(
+                    BigQueryConnectorOptions.PREFERRED_MIN_STREAM_COUNT,
+                    this.preferredMinStreamCount);
         }
         if (this.columnProjection != null) {
             tableDescriptorBuilder.option(
@@ -146,6 +154,7 @@ public class BigQueryReadTableConfig extends BigQueryTableConfig {
 
         private String columnProjection;
         private Integer maxStreamCount;
+        private Integer preferredMinStreamCount;
         private Integer avroProjectedBatchSize;
         private Long snapshotTimestamp;
         private Boolean viewsEnabled;
@@ -256,6 +265,17 @@ public class BigQueryReadTableConfig extends BigQueryTableConfig {
         }
 
         /**
+         * [OPTIONAL, Read Configuration] Integer value indicating the minimum number of streams the
+         * read session should ask BigQuery for, whatever the max stream count is. <br>
+         * Default: None - the max stream count decides it; 0 asks for no preferred minimum.
+         */
+        public BigQueryReadTableConfig.Builder preferredMinStreamCount(
+                Integer preferredMinStreamCount) {
+            this.preferredMinStreamCount = preferredMinStreamCount;
+            return this;
+        }
+
+        /**
          * [OPTIONAL, Read Configuration] Long value indicating the millis since epoch for the
          * underlying table snapshot. Connector would read records from this snapshot instance
          * table. <br>
@@ -306,6 +326,7 @@ public class BigQueryReadTableConfig extends BigQueryTableConfig {
                     testMode,
                     columnProjection,
                     maxStreamCount,
+                    preferredMinStreamCount,
                     rowRestriction,
                     limit,
                     snapshotTimestamp,

@@ -161,6 +161,7 @@ public class BigQueryDynamicTableFactoryTest {
         Map<String, String> properties = getRequiredOptions();
         properties.put(BigQueryConnectorOptions.COLUMNS_PROJECTION.key(), "aaa,bbb");
         properties.put(BigQueryConnectorOptions.MAX_STREAM_COUNT.key(), "100");
+        properties.put(BigQueryConnectorOptions.PREFERRED_MIN_STREAM_COUNT.key(), "1");
         properties.put(
                 BigQueryConnectorOptions.ROW_RESTRICTION.key(), "aaa > 10 AND NOT bbb IS NULL");
         properties.put(
@@ -174,6 +175,7 @@ public class BigQueryDynamicTableFactoryTest {
                 BigQueryReadOptions.builder()
                         .setColumnNames(Arrays.asList("aaa", "bbb"))
                         .setMaxStreamCount(100)
+                        .setPreferredMinStreamCount(1)
                         .setRowRestriction("aaa > 10 AND NOT bbb IS NULL")
                         .setSnapshotTimestampInMillis(Instant.EPOCH.toEpochMilli())
                         .setBigQueryConnectOptions(connectorOptions.getBigQueryConnectOptions())
@@ -184,6 +186,17 @@ public class BigQueryDynamicTableFactoryTest {
 
         assertThat(actual).isEqualTo(expected);
         assertThat(actual.hashCode()).isEqualTo(expected.hashCode());
+    }
+
+    @Test
+    public void testPreferredMinStreamCountIsAbsentByDefault() throws IOException {
+        DynamicTableSource actual = FactoryMocks.createTableSource(SCHEMA, getRequiredOptions());
+
+        assertThat(
+                        ((BigQueryDynamicTableSource) actual)
+                                .getReadOptions()
+                                .getPreferredMinStreamCount())
+                .isNull();
     }
 
     @Test
