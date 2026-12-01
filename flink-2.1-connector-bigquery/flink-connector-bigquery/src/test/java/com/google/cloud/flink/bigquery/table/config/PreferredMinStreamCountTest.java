@@ -22,9 +22,19 @@ import com.google.cloud.flink.bigquery.source.config.BigQueryReadOptions;
 import org.junit.Test;
 
 import static com.google.common.truth.Truth.assertThat;
+import static org.junit.Assert.assertThrows;
 
 /** Tests for preferred minimum stream configuration precedence. */
 public class PreferredMinStreamCountTest {
+
+    @Test
+    public void nullFlinkConfigurationIsRejectedInsteadOfDroppingTheDefault() {
+        NullPointerException error =
+                assertThrows(
+                        NullPointerException.class,
+                        () -> new BigQueryTableConfigurationProvider(new Configuration(), null));
+        assertThat(error).hasMessageThat().contains("Flink configuration");
+    }
 
     @Test
     public void preferredMinimumUsesTableThenFlinkConfigurationThenDerivedDefault() {

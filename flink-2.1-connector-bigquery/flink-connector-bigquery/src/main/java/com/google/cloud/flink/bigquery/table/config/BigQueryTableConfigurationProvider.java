@@ -20,6 +20,7 @@ import org.apache.flink.annotation.Internal;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.configuration.ReadableConfig;
 import org.apache.flink.connector.base.DeliveryGuarantee;
+import org.apache.flink.util.Preconditions;
 import org.apache.flink.util.function.SerializableSupplier;
 
 import com.google.cloud.bigquery.TimePartitioning;
@@ -50,8 +51,9 @@ public class BigQueryTableConfigurationProvider {
     }
 
     public BigQueryTableConfigurationProvider(ReadableConfig config, ReadableConfig flinkConfig) {
-        this.config = config;
-        this.flinkConfig = flinkConfig;
+        this.config = Preconditions.checkNotNull(config, "Table options must not be null.");
+        this.flinkConfig =
+                Preconditions.checkNotNull(flinkConfig, "Flink configuration must not be null.");
     }
 
     public BigQueryTableConfigurationProvider withTestingServices(
@@ -155,12 +157,12 @@ public class BigQueryTableConfigurationProvider {
     }
 
     public Optional<Integer> getPreferredMinStreamCount() {
-        Optional<Integer> tableValue =
-                config.getOptional(BigQueryConnectorOptions.PREFERRED_MIN_STREAM_COUNT);
-        return tableValue.isPresent()
-                ? tableValue
-                : flinkConfig.getOptional(
-                        BigQueryConnectorOptions.TABLE_EXEC_PREFERRED_MIN_STREAM_COUNT);
+        return config.getOptional(BigQueryConnectorOptions.PREFERRED_MIN_STREAM_COUNT)
+                .or(
+                        () ->
+                                flinkConfig.getOptional(
+                                        BigQueryConnectorOptions
+                                                .TABLE_EXEC_PREFERRED_MIN_STREAM_COUNT));
     }
 
     public BigQueryReadOptions toBigQueryReadOptions() {
