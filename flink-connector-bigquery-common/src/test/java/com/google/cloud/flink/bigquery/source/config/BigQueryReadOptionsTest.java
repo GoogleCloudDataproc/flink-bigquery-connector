@@ -20,6 +20,7 @@ import com.google.cloud.flink.bigquery.common.config.BigQueryConnectOptions;
 import org.junit.Test;
 
 import static com.google.common.truth.Truth.assertThat;
+import static org.junit.Assert.assertThrows;
 
 /** Tests for {@link BigQueryReadOptions}. */
 public class BigQueryReadOptionsTest {
@@ -76,23 +77,47 @@ public class BigQueryReadOptionsTest {
         assertThat(one.toBuilder().build().hashCode()).isEqualTo(one.hashCode());
     }
 
-    @Test(expected = IllegalStateException.class)
+    @Test
     public void rejectsPreferredMinimumAboveDerivedMaximumOnceParallelismIsKnown() {
-        optionsBuilder()
-                .setParallelism(1)
-                .setPreferredMinStreamCount(500)
-                .build()
-                .getEffectivePreferredMinStreamCount();
+        BigQueryReadOptions options =
+                optionsBuilder().setParallelism(1).setPreferredMinStreamCount(500).build();
+
+        IllegalStateException error =
+                assertThrows(
+                        IllegalStateException.class, options::getEffectivePreferredMinStreamCount);
+        assertThat(error)
+                .hasMessageThat()
+                .isEqualTo(
+                        "The preferred min number of streams (500) should not exceed the effective"
+                                + " max number of streams (100) at parallelism 1.");
     }
 
-    @Test(expected = IllegalStateException.class)
+    @Test
     public void rejectsNegativePreferredMinimum() {
-        optionsBuilder().setPreferredMinStreamCount(-1).build();
+        IllegalStateException error =
+                assertThrows(
+                        IllegalStateException.class,
+                        () -> optionsBuilder().setPreferredMinStreamCount(-1).build());
+        assertThat(error)
+                .hasMessageThat()
+                .isEqualTo("The preferred min number of streams (-1) should be zero or positive.");
     }
 
-    @Test(expected = IllegalStateException.class)
+    @Test
     public void rejectsPreferredMinimumAboveExplicitMaximum() {
-        optionsBuilder().setMaxStreamCount(20).setPreferredMinStreamCount(21).build();
+        IllegalStateException error =
+                assertThrows(
+                        IllegalStateException.class,
+                        () ->
+                                optionsBuilder()
+                                        .setMaxStreamCount(20)
+                                        .setPreferredMinStreamCount(21)
+                                        .build());
+        assertThat(error)
+                .hasMessageThat()
+                .isEqualTo(
+                        "The preferred min number of streams (21) should not exceed the max"
+                                + " number of streams (20).");
     }
 
     private static BigQueryReadOptions.Builder optionsBuilder() {

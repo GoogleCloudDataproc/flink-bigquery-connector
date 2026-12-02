@@ -89,8 +89,11 @@ public abstract class BigQueryReadOptions implements Serializable {
         if (getPreferredMinStreamCount() != null) {
             Preconditions.checkState(
                     getPreferredMinStreamCount() <= getEffectiveMaxStreamCount(),
-                    "The preferred min number of streams should not exceed the effective max"
-                            + " number of streams.");
+                    "The preferred min number of streams (%s) should not exceed the effective max"
+                            + " number of streams (%s) at parallelism %s.",
+                    getPreferredMinStreamCount(),
+                    getEffectiveMaxStreamCount(),
+                    getParallelism());
             return getPreferredMinStreamCount();
         }
         if (getMaxStreamCount() == 0) {
@@ -279,14 +282,17 @@ public abstract class BigQueryReadOptions implements Serializable {
             Preconditions.checkState(
                     readOptions.getPreferredMinStreamCount() == null
                             || readOptions.getPreferredMinStreamCount() >= 0,
-                    "The preferred min number of streams should be zero or positive.");
+                    "The preferred min number of streams (%s) should be zero or positive.",
+                    readOptions.getPreferredMinStreamCount());
             Preconditions.checkState(
                     readOptions.getPreferredMinStreamCount() == null
                             || readOptions.getMaxStreamCount() == 0
                             || readOptions.getPreferredMinStreamCount()
                                     <= readOptions.getMaxStreamCount(),
-                    "The preferred min number of streams should not exceed the max number of"
-                            + " streams.");
+                    "The preferred min number of streams (%s) should not exceed the max number of"
+                            + " streams (%s).",
+                    readOptions.getPreferredMinStreamCount(),
+                    readOptions.getMaxStreamCount());
             Preconditions.checkState(
                     !readOptions
                             .getSnapshotTimestampInMillis()
