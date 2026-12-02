@@ -165,6 +165,7 @@ public class BigQueryBufferedWriter<IN> extends BaseWriter<IN>
         this.streamOffset = streamOffset;
         this.totalRecordsSeen = totalRecordsSeen;
         this.totalRecordsWritten = totalRecordsWritten;
+        this.tableCheckedBeforeAppend = totalRecordsWritten > 0;
         this.totalRecordsCommitted = totalRecordsCommitted;
         appendRequestRowCount = 0L;
         isFirstWriteAfterCheckpoint = true;
