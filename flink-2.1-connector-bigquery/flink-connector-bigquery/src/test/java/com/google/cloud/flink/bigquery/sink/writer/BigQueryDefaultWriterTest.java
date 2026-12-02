@@ -30,6 +30,7 @@ import com.google.cloud.flink.bigquery.fakes.StorageClientFaker.FakeBigQueryServ
 import com.google.cloud.flink.bigquery.sink.exceptions.BigQuerySerializationException;
 import com.google.cloud.flink.bigquery.sink.serializer.BigQueryProtoSerializer;
 import com.google.cloud.flink.bigquery.sink.serializer.BigQuerySchemaProvider;
+import com.google.cloud.flink.bigquery.sink.serializer.CdcChangeTypeProvider;
 import com.google.cloud.flink.bigquery.sink.serializer.FakeBigQuerySerializer;
 import com.google.cloud.flink.bigquery.sink.serializer.TestBigQuerySchemas;
 import com.google.cloud.flink.bigquery.sink.serializer.TestSchemaProvider;
@@ -48,6 +49,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 /** Tests for {@link BigQueryDefaultWriter}. */
@@ -74,6 +77,126 @@ public class BigQueryDefaultWriterTest {
         streamWriterStaticMock = null;
         connectOptions = null;
         mockInitContext = null;
+    }
+
+    @Test
+    public void testCdcMetadataErrorsFollowSerializationPolicy() throws Exception {
+        for (boolean fatal : new boolean[] {false, true}) {
+            for (boolean invalidSequence : new boolean[] {false, true}) {
+                BigQueryProtoSerializer<Object> serializer =
+                        Mockito.mock(BigQueryProtoSerializer.class);
+                RuntimeException metadataError =
+                        invalidSequence
+                                ? new ClassCastException("bad sequence")
+                                : new IllegalArgumentException("bad change type");
+                CdcChangeTypeProvider<Object> provider =
+                        record -> {
+                            if (!invalidSequence) {
+                                throw metadataError;
+                            }
+                            return "UPSERT";
+                        };
+                if (invalidSequence) {
+                    Mockito.when(serializer.extractSequenceNumber(Mockito.any(), Mockito.eq("seq")))
+                            .thenThrow(metadataError);
+                }
+                BigQueryDefaultWriter<Object> writer =
+                        new BigQueryDefaultWriter<>(
+                                "/projects/project/datasets/dataset/tables/table",
+                                Mockito.mock(BigQueryConnectOptions.class),
+                                TestBigQuerySchemas.getSimpleRecordSchema(),
+                                serializer,
+                                null,
+                                fatal,
+                                128,
+                                "traceId",
+                                true,
+                                "seq",
+                                provider,
+                                mockInitContext);
+                if (fatal) {
+                    BigQueryConnectorException error =
+                            assertThrows(
+                                    BigQueryConnectorException.class,
+                                    () -> writer.write(new Object(), null));
+                    assertTrue(error.getCause() instanceof BigQuerySerializationException);
+                    assertSame(metadataError, error.getCause().getCause());
+                } else {
+                    writer.write(new Object(), null);
+                    assertEquals(0, writer.getProtoRows().getSerializedRowsCount());
+                }
+            }
+        }
+    }
+
+    @Test
+    public void testUnsupportedCdcMetadataFailsTheJob() throws Exception {
+        for (boolean fatal : new boolean[] {false, true}) {
+            for (boolean unsupportedSequence : new boolean[] {false, true}) {
+                BigQueryProtoSerializer<Object> serializer =
+                        Mockito.mock(BigQueryProtoSerializer.class, Mockito.CALLS_REAL_METHODS);
+                UnsupportedOperationException unsupported =
+                        new UnsupportedOperationException("CDC unsupported");
+                CdcChangeTypeProvider<Object> provider =
+                        record -> {
+                            if (!unsupportedSequence) {
+                                throw unsupported;
+                            }
+                            return "UPSERT";
+                        };
+                BigQueryDefaultWriter<Object> writer =
+                        new BigQueryDefaultWriter<>(
+                                "/projects/project/datasets/dataset/tables/table",
+                                Mockito.mock(BigQueryConnectOptions.class),
+                                TestBigQuerySchemas.getSimpleRecordSchema(),
+                                serializer,
+                                null,
+                                fatal,
+                                128,
+                                "traceId",
+                                true,
+                                null,
+                                provider,
+                                mockInitContext);
+                UnsupportedOperationException error =
+                        assertThrows(
+                                UnsupportedOperationException.class,
+                                () -> writer.write(new Object(), null));
+                if (!unsupportedSequence) {
+                    assertSame(unsupported, error);
+                }
+                assertEquals(0, writer.getProtoRows().getSerializedRowsCount());
+                Mockito.verify(serializer, Mockito.never())
+                        .serializeWithCdc(Mockito.any(), Mockito.any(), Mockito.any());
+            }
+        }
+    }
+
+    @Test
+    public void testCdcSerializerErrorsAreNotReportedAsMetadataErrors() throws Exception {
+        BigQueryProtoSerializer<Object> serializer = Mockito.mock(BigQueryProtoSerializer.class);
+        Mockito.when(serializer.extractSequenceNumber(Mockito.any(), Mockito.eq("seq")))
+                .thenReturn("0");
+        Mockito.when(serializer.serializeWithCdc(Mockito.any(), Mockito.any(), Mockito.any()))
+                .thenThrow(new IllegalStateException("serializer bug"));
+        BigQueryDefaultWriter<Object> writer =
+                new BigQueryDefaultWriter<>(
+                        "/projects/project/datasets/dataset/tables/table",
+                        Mockito.mock(BigQueryConnectOptions.class),
+                        TestBigQuerySchemas.getSimpleRecordSchema(),
+                        serializer,
+                        null,
+                        false,
+                        128,
+                        "traceId",
+                        true,
+                        "seq",
+                        record -> "UPSERT",
+                        mockInitContext);
+
+        IllegalStateException error =
+                assertThrows(IllegalStateException.class, () -> writer.write(new Object(), null));
+        assertEquals("serializer bug", error.getMessage());
     }
 
     @Test
