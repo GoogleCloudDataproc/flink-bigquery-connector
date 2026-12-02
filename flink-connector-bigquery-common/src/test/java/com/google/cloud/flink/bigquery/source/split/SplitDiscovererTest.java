@@ -6,8 +6,6 @@ import com.google.cloud.bigquery.storage.v1.ReadStream;
 import com.google.cloud.flink.bigquery.common.config.BigQueryConnectOptions;
 import com.google.cloud.flink.bigquery.common.config.CredentialsOptions;
 import com.google.cloud.flink.bigquery.services.BigQueryServices;
-import com.google.cloud.flink.bigquery.services.BigQueryServicesFactory;
-import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
@@ -34,11 +32,6 @@ public class SplitDiscovererTest {
                         .setTable("table")
                         .setTestingBigQueryServices(() -> fakeServices)
                         .build();
-    }
-
-    @After
-    public void tearDown() {
-        BigQueryServicesFactory.instance(options).defaultImplementation();
     }
 
     @Test
