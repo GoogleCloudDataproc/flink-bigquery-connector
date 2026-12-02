@@ -200,6 +200,72 @@ public class BigQueryDynamicTableFactoryTest {
     }
 
     @Test
+    public void testReadTableConfigSetsPreferredMinStreamCount() {
+        TableDescriptor descriptor = TableDescriptor.forConnector("bigquery").build();
+        BigQueryReadTableConfig.Builder config =
+                BigQueryReadTableConfig.newBuilder()
+                        .project("project")
+                        .dataset("dataset")
+                        .table("table");
+        assertThat(config.build().updateTableDescriptor(descriptor).getOptions())
+                .doesNotContainKey(BigQueryConnectorOptions.PREFERRED_MIN_STREAM_COUNT.key());
+        assertThat(
+                        config.preferredMinStreamCount(1)
+                                .build()
+                                .updateTableDescriptor(descriptor)
+                                .getOptions())
+                .containsEntry(BigQueryConnectorOptions.PREFERRED_MIN_STREAM_COUNT.key(), "1");
+        // zero means "no preferred minimum", so it must reach the table instead of being dropped
+        assertThat(
+                        config.preferredMinStreamCount(0)
+                                .build()
+                                .updateTableDescriptor(descriptor)
+                                .getOptions())
+                .containsEntry(BigQueryConnectorOptions.PREFERRED_MIN_STREAM_COUNT.key(), "0");
+    }
+
+    @Test
+    public void testFlinkConfigurationPreferredMinStreamCountReachesTheSource() {
+        Configuration flinkConfig = new Configuration();
+        flinkConfig.set(BigQueryConnectorOptions.TABLE_EXEC_PREFERRED_MIN_STREAM_COUNT, 1);
+
+        assertThat(
+                        createTableSource(getRequiredOptions(), flinkConfig)
+                                .getReadOptions()
+                                .getPreferredMinStreamCount())
+                .isEqualTo(1);
+
+        Map<String, String> options = getRequiredOptions();
+        options.put(BigQueryConnectorOptions.PREFERRED_MIN_STREAM_COUNT.key(), "0");
+        assertThat(
+                        createTableSource(options, flinkConfig)
+                                .getReadOptions()
+                                .getPreferredMinStreamCount())
+                .isEqualTo(0);
+    }
+
+    @Test
+    public void testFlinkConfigurationPreferredMinStreamCountIsRejectedAsTableOption() {
+        String key = BigQueryConnectorOptions.TABLE_EXEC_PREFERRED_MIN_STREAM_COUNT.key();
+        Map<String, String> options = getRequiredOptions();
+        options.put(key, "1");
+
+        Throwable error =
+                assertThrows(
+                        ValidationException.class,
+                        () -> createTableSource(options, new Configuration()));
+        String message =
+                ExceptionUtils.findThrowableWithMessage(error, "Unsupported options found")
+                        .orElseThrow(AssertionError::new)
+                        .getMessage();
+        assertThat(
+                        message.substring(
+                                message.indexOf("Unsupported options:"),
+                                message.indexOf("Supported options:")))
+                .contains(key);
+    }
+
+    @Test
     public void testBigQueryReadPropertiesWithViews() throws IOException {
         Map<String, String> properties = getRequiredOptions();
         properties.put(BigQueryConnectorOptions.VIEWS_ENABLED.key(), "true");
@@ -502,6 +568,28 @@ public class BigQueryDynamicTableFactoryTest {
         Map<String, String> requiredOptions = getRequiredOptions();
         requiredOptions.put(key, value);
         return requiredOptions;
+    }
+
+    private static BigQueryDynamicTableSource createTableSource(
+            Map<String, String> options, Configuration flinkConfig) {
+        return (BigQueryDynamicTableSource)
+                FactoryUtil.createDynamicTableSource(
+                        null,
+                        FactoryMocks.IDENTIFIER,
+                        new ResolvedCatalogTable(
+                                CatalogTable.newBuilder()
+                                        .schema(
+                                                org.apache.flink.table.api.Schema.newBuilder()
+                                                        .fromResolvedSchema(SCHEMA)
+                                                        .build())
+                                        .comment("mock source")
+                                        .options(options)
+                                        .build(),
+                                SCHEMA),
+                        Collections.emptyMap(),
+                        flinkConfig,
+                        BigQueryDynamicTableFactoryTest.class.getClassLoader(),
+                        false);
     }
 
     private static Map<String, String> getRequiredOptions() {
