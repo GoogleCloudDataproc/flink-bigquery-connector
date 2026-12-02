@@ -98,7 +98,38 @@ public class BigQuerySourceSplitAssignerTest {
         assertStreamCounts(20, 4, 20, 20);
     }
 
+    @Test
+    public void testPreferredMinStreamCountAbsentKeepsTheDerivedRequest() {
+        assertStreamCounts(null, 0, 2, 200, 6);
+        assertStreamCounts(null, 20, 4, 20, 20);
+        assertStreamCounts(null, 1, 4, 1, 1);
+    }
+
+    @Test
+    public void testPreferredMinStreamCountLowersTheMinimumOnly() {
+        // a small preferred minimum under a max that stays as configured
+        assertStreamCounts(1, 20, 4, 20, 1);
+        // the max BigQuery derives is untouched as well
+        assertStreamCounts(1, 0, 4, 400, 1);
+        // 0 asks BigQuery for no preferred minimum, and leaves the max alone
+        assertStreamCounts(0, 20, 4, 20, 0);
+    }
+
     private void assertStreamCounts(
+            int configuredMaxStreamCount,
+            int parallelism,
+            int expectedMaxStreamCount,
+            int expectedPreferredMin) {
+        assertStreamCounts(
+                null,
+                configuredMaxStreamCount,
+                parallelism,
+                expectedMaxStreamCount,
+                expectedPreferredMin);
+    }
+
+    private void assertStreamCounts(
+            Integer configuredPreferredMinStreamCount,
             int configuredMaxStreamCount,
             int parallelism,
             int expectedMaxStreamCount,
@@ -114,6 +145,7 @@ public class BigQuerySourceSplitAssignerTest {
                 BigQueryReadOptions.builder()
                         .setBigQueryConnectOptions(connectOptions)
                         .setMaxStreamCount(configuredMaxStreamCount)
+                        .setPreferredMinStreamCount(configuredPreferredMinStreamCount)
                         .setParallelism(parallelism)
                         .build();
 

@@ -20,6 +20,7 @@ import com.google.cloud.flink.bigquery.common.config.BigQueryConnectOptions;
 import org.junit.Test;
 
 import static com.google.common.truth.Truth.assertThat;
+import static org.junit.Assert.assertThrows;
 
 /** Tests for {@link BigQueryReadOptions}. */
 public class BigQueryReadOptionsTest {
@@ -39,6 +40,84 @@ public class BigQueryReadOptionsTest {
 
         assertThat(options.getAvroProjectedBatchSize())
                 .isEqualTo(BigQueryReadOptions.AVRO_PROJECTED_BATCH_SIZE_WARNING_THRESHOLD + 1);
+    }
+
+    @Test
+    public void preferredMinimumOverridesOnlyTheMinimum() {
+        assertStreamCounts(20, null, 20, 20);
+        assertStreamCounts(0, null, 400, 12);
+        assertStreamCounts(1, null, 1, 1);
+        assertStreamCounts(20, 1, 20, 1);
+        assertStreamCounts(0, 1, 400, 1);
+        assertStreamCounts(20, 0, 20, 0);
+    }
+
+    private static void assertStreamCounts(
+            int max, Integer preferredMin, int expectedMax, int expectedMin) {
+        BigQueryReadOptions options =
+                optionsBuilder()
+                        .setParallelism(4)
+                        .setMaxStreamCount(max)
+                        .setPreferredMinStreamCount(preferredMin)
+                        .build();
+        assertThat(options.getEffectiveMaxStreamCount()).isEqualTo(expectedMax);
+        assertThat(options.getEffectivePreferredMinStreamCount()).isEqualTo(expectedMin);
+        assertThat(options.toBuilder().build()).isEqualTo(options);
+        assertThat(options.toBuilder().build().getPreferredMinStreamCount())
+                .isEqualTo(preferredMin);
+    }
+
+    @Test
+    public void preferredMinimumParticipatesInEqualityAndHashCode() {
+        BigQueryReadOptions absent = optionsBuilder().build();
+        BigQueryReadOptions zero = optionsBuilder().setPreferredMinStreamCount(0).build();
+        BigQueryReadOptions one = optionsBuilder().setPreferredMinStreamCount(1).build();
+        assertThat(absent).isNotEqualTo(zero);
+        assertThat(zero).isNotEqualTo(one);
+        assertThat(one.toBuilder().build().hashCode()).isEqualTo(one.hashCode());
+    }
+
+    @Test
+    public void rejectsPreferredMinimumAboveDerivedMaximumOnceParallelismIsKnown() {
+        BigQueryReadOptions options =
+                optionsBuilder().setParallelism(1).setPreferredMinStreamCount(500).build();
+
+        IllegalStateException error =
+                assertThrows(
+                        IllegalStateException.class, options::getEffectivePreferredMinStreamCount);
+        assertThat(error)
+                .hasMessageThat()
+                .isEqualTo(
+                        "The preferred min number of streams (500) should not exceed the effective"
+                                + " max number of streams (100) at parallelism 1.");
+    }
+
+    @Test
+    public void rejectsNegativePreferredMinimum() {
+        IllegalStateException error =
+                assertThrows(
+                        IllegalStateException.class,
+                        () -> optionsBuilder().setPreferredMinStreamCount(-1).build());
+        assertThat(error)
+                .hasMessageThat()
+                .isEqualTo("The preferred min number of streams (-1) should be zero or positive.");
+    }
+
+    @Test
+    public void rejectsPreferredMinimumAboveExplicitMaximum() {
+        IllegalStateException error =
+                assertThrows(
+                        IllegalStateException.class,
+                        () ->
+                                optionsBuilder()
+                                        .setMaxStreamCount(20)
+                                        .setPreferredMinStreamCount(21)
+                                        .build());
+        assertThat(error)
+                .hasMessageThat()
+                .isEqualTo(
+                        "The preferred min number of streams (21) should not exceed the max"
+                                + " number of streams (20).");
     }
 
     private static BigQueryReadOptions.Builder optionsBuilder() {
