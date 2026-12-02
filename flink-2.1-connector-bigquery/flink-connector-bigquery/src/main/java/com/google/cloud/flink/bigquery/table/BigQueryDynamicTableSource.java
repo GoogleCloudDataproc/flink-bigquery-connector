@@ -195,7 +195,16 @@ public class BigQueryDynamicTableSource
 
     @Override
     public void applyLimit(long limit) {
-        this.readOptions = this.readOptions.toBuilder().setLimit((int) limit).build();
+        if (limit < 0) {
+            LOG.warn("Ignoring the negative limit {}; keeping the current read limit.", limit);
+            return;
+        }
+        // Flink keeps its final limit; wrapping to a smaller source limit would lose rows.
+        this.readOptions =
+                this.readOptions
+                        .toBuilder()
+                        .setLimit(limit > Integer.MAX_VALUE ? null : (int) limit)
+                        .build();
     }
 
     @Override
