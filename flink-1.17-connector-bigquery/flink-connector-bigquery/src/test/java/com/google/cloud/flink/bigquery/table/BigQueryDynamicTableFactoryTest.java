@@ -53,6 +53,7 @@ import com.google.cloud.flink.bigquery.table.config.BigQueryReadTableConfig;
 import org.apache.avro.Schema;
 import org.assertj.core.api.Assertions;
 import org.junit.Test;
+import org.mockito.Mockito;
 
 import java.io.IOException;
 import java.time.Instant;
@@ -140,6 +141,31 @@ public class BigQueryDynamicTableFactoryTest {
                             Column.physical("eee", DataTypes.TIMESTAMP(3))),
                     Collections.emptyList(),
                     UniqueConstraint.primaryKey("name", Arrays.asList("bbb", "aaa")));
+
+    @Test
+    public void testEmptySelectionAlwaysReadsNoRows() {
+        for (String restriction : new String[] {"", "a = 1 OR b = 2"}) {
+            BigQueryDynamicTableSource source =
+                    Mockito.spy(
+                            new BigQueryDynamicTableSource(
+                                    BigQueryReadOptions.builder()
+                                            .setBigQueryConnectOptions(
+                                                    Mockito.mock(BigQueryConnectOptions.class))
+                                            .setRowRestriction(restriction)
+                                            .build(),
+                                    DataTypes.ROW(
+                                            DataTypes.FIELD("a", DataTypes.INT()),
+                                            DataTypes.FIELD("b", DataTypes.INT()))));
+            Mockito.doReturn(Optional.empty()).when(source).retrievePartitionInfo();
+            source.applyPartitions(Collections.emptyList());
+            assertEquals("FALSE", source.getReadOptions().getRowRestriction());
+            assertEquals(
+                    "FALSE",
+                    ((BigQueryDynamicTableSource) source.copy())
+                            .getReadOptions()
+                            .getRowRestriction());
+        }
+    }
 
     @Test
     public void testBigQuerySourceCommonProperties() throws IOException {
@@ -622,16 +648,16 @@ public class BigQueryDynamicTableFactoryTest {
 
         source.applyPartitions(Collections.emptyList());
 
-        assertThat(source.getReadOptions().getRowRestriction()).isEqualTo("");
+        assertThat(source.getReadOptions().getRowRestriction()).isEqualTo("FALSE");
     }
 
     @Test
-    public void testApplyPartitionsWithEmptyPartitionsPreservesExistingRestriction() {
+    public void testApplyPartitionsWithEmptyPartitionsOverridesExistingRestriction() {
         BigQueryDynamicTableSource source = createSourceWithFakeServices("id > 10");
 
         source.applyPartitions(Collections.emptyList());
 
-        assertThat(source.getReadOptions().getRowRestriction()).isEqualTo("id > 10");
+        assertThat(source.getReadOptions().getRowRestriction()).isEqualTo("FALSE");
     }
 
     @Test
