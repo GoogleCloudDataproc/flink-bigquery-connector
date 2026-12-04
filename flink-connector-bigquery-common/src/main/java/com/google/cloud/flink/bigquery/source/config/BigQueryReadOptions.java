@@ -54,6 +54,10 @@ public abstract class BigQueryReadOptions implements Serializable {
 
     public abstract Integer getMaxStreamCount();
 
+    /** Null preserves the derived minimum; zero requests no preferred minimum. */
+    @Nullable
+    public abstract Integer getPreferredMinStreamCount();
+
     public abstract Integer getMaxRecordsPerSplitFetch();
 
     public abstract Integer getAvroProjectedBatchSize();
@@ -91,11 +95,26 @@ public abstract class BigQueryReadOptions implements Serializable {
         }
     }
 
+    /**
+     * The preferred minimum stream count the read session asks BigQuery for: the explicit {@link
+     * #getPreferredMinStreamCount()} when one is set, else what the max stream count alone makes
+     * it.
+     */
     public int getEffectivePreferredMinStreamCount() {
         Preconditions.checkState(
                 getParallelism() > 0,
                 "parallelism must be set before calling getEffectivePreferredMinStreamCount()");
 
+        if (getPreferredMinStreamCount() != null) {
+            Preconditions.checkState(
+                    getPreferredMinStreamCount() <= getEffectiveMaxStreamCount(),
+                    "The preferred min number of streams (%s) should not exceed the effective max"
+                            + " number of streams (%s) at parallelism %s.",
+                    getPreferredMinStreamCount(),
+                    getEffectiveMaxStreamCount(),
+                    getParallelism());
+            return getPreferredMinStreamCount();
+        }
         if (getMaxStreamCount() == 0) {
             return PREFERRED_MIN_STREAM_COUNT_MULTIPLIER * getParallelism();
         } else {
@@ -112,6 +131,7 @@ public abstract class BigQueryReadOptions implements Serializable {
                 getRowRestriction(),
                 getSnapshotTimestampInMillis(),
                 getMaxStreamCount(),
+                getPreferredMinStreamCount(),
                 getParallelism(),
                 getBigQueryConnectOptions());
     }
@@ -136,6 +156,8 @@ public abstract class BigQueryReadOptions implements Serializable {
                 && Objects.equals(
                         this.getSnapshotTimestampInMillis(), other.getSnapshotTimestampInMillis())
                 && Objects.equals(this.getMaxStreamCount(), other.getMaxStreamCount())
+                && Objects.equals(
+                        this.getPreferredMinStreamCount(), other.getPreferredMinStreamCount())
                 && Objects.equals(this.getParallelism(), other.getParallelism())
                 && Objects.equals(
                         this.getBigQueryConnectOptions(), other.getBigQueryConnectOptions());
@@ -213,6 +235,18 @@ public abstract class BigQueryReadOptions implements Serializable {
         public abstract Builder setMaxStreamCount(Integer maxStreamCount);
 
         /**
+         * Sets the minimum number of streams the read session should ask BigQuery for, whatever the
+         * max stream count is. Leave unset to keep the request the max stream count alone gives.
+         * {@code 0} asks for no preferred minimum (the proto's unset value) and leaves the max
+         * stream count alone.
+         *
+         * @param preferredMinStreamCount The preferred minimum stream count, or null.
+         * @return This {@link Builder} instance.
+         */
+        public abstract Builder setPreferredMinStreamCount(
+                @Nullable Integer preferredMinStreamCount);
+
+        /**
          * Sets the maximum number of records to read from a streams once a fetch has been requested
          * from a particular split. Configuring this number too high may cause memory pressure in
          * the task manager, depending on the BigQuery record's size and total rows on the stream.
@@ -287,6 +321,20 @@ public abstract class BigQueryReadOptions implements Serializable {
             Preconditions.checkState(
                     readOptions.getMaxStreamCount() >= 0,
                     "The max number of streams should be zero or positive.");
+            Preconditions.checkState(
+                    readOptions.getPreferredMinStreamCount() == null
+                            || readOptions.getPreferredMinStreamCount() >= 0,
+                    "The preferred min number of streams (%s) should be zero or positive.",
+                    readOptions.getPreferredMinStreamCount());
+            Preconditions.checkState(
+                    readOptions.getPreferredMinStreamCount() == null
+                            || readOptions.getMaxStreamCount() == 0
+                            || readOptions.getPreferredMinStreamCount()
+                                    <= readOptions.getMaxStreamCount(),
+                    "The preferred min number of streams (%s) should not exceed the max number of"
+                            + " streams (%s).",
+                    readOptions.getPreferredMinStreamCount(),
+                    readOptions.getMaxStreamCount());
             Preconditions.checkState(
                     !readOptions
                             .getSnapshotTimestampInMillis()

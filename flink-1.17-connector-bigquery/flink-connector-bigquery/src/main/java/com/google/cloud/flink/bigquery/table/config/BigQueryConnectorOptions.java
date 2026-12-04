@@ -132,6 +132,46 @@ public class BigQueryConnectorOptions {
                                     + " BigQuery can decide for less than this number.");
 
     /**
+     * [OPTIONAL, Read Configuration] Integer value indicating the minimum number of streams the
+     * read session should ask BigQuery for. It leaves the maximum alone, so a session can keep a
+     * high maximum and still prefer a small minimum, e.g. 1, that BigQuery grows towards the
+     * maximum as it sees fit.<br>
+     * Default: None - the preferred minimum follows from {@link #MAX_STREAM_COUNT}: three times the
+     * parallelism when that is 0, else the max stream count itself. {@code 0} asks for no preferred
+     * minimum and leaves the max stream count alone.
+     */
+    public static final ConfigOption<Integer> PREFERRED_MIN_STREAM_COUNT =
+            ConfigOptions.key("read.streams.preferred-min-count")
+                    .intType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "The minimum number of streams the read session should ask BigQuery"
+                                    + " for, whatever the max number of streams is; BigQuery can"
+                                    + " return a lower number. Unset keeps what the max number of"
+                                    + " streams asks for; 0 asks for no preferred minimum.");
+
+    /**
+     * [OPTIONAL, Flink Configuration] The value {@link #PREFERRED_MIN_STREAM_COUNT} takes for a
+     * table whose DDL does not set it. This is not a table option but is read from the Flink
+     * configuration (flink-conf, {@code TableConfig}, or a SQL {@code SET}) the table is created
+     * under, so one setting opts a whole cluster, job or session in without touching DDL; an
+     * explicit {@code read.streams.preferred-min-count} on a table still wins. Unset leaves the
+     * request the max stream count alone gives.
+     */
+    public static final ConfigOption<Integer> TABLE_EXEC_PREFERRED_MIN_STREAM_COUNT =
+            ConfigOptions.key("table.exec.bigquery.preferred-min-stream-count")
+                    .intType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "Flink configuration, not a table option: the default for"
+                                    + " read.streams.preferred-min-count when a BigQuery table's"
+                                    + " DDL does not set it. Set to 1 (flink-conf, TableConfig or"
+                                    + " SQL SET) to prefer one stream per session for every such"
+                                    + " table in the cluster, job or session, keeping the max"
+                                    + " stream count each table derives; a table that sets"
+                                    + " read.streams.preferred-min-count itself is unaffected.");
+
+    /**
      * Read Configuration: Long value indicating the millis since epoch for the underlying table
      * snapshot. Connector would read records from this snapshot instance table. <br>
      * Default: latest snapshot is read.
