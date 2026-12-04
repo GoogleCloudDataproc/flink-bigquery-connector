@@ -20,6 +20,8 @@ export FLINK_YARN_JAR="flink-yarn-${FLINK_VERSION}.jar"
 STAGING_URI="$(curl -sf -H 'Metadata-Flavor: Google' \
   http://metadata.google.internal/computeMetadata/v1/instance/attributes/flink-staging-uri || true)"
 STAGING_URI="${STAGING_URI:-gs://flink-bq-connector-nightly-job/flink-bq-connector-scripts/flink-${FLINK_VERSION}}"
+# GCS object names are exact, so a trailing slash would produce a '//' path that matches nothing.
+STAGING_URI="${STAGING_URI%/}"
 
 # fetch <file name> <destination> <upstream URL>
 fetch() {
