@@ -11,9 +11,27 @@ set -euxo pipefail
 
 export FLINK_VERSION="2.1.0"
 export FLINK_TAR="flink-${FLINK_VERSION}-bin-scala_2.12.tgz"
-export DOWNLOAD_URL="https://archive.apache.org/dist/flink/flink-${FLINK_VERSION}/${FLINK_TAR}"
+export FLINK_YARN_JAR="flink-yarn-${FLINK_VERSION}.jar"
 
-wget -q -O "/tmp/${FLINK_TAR}" "${DOWNLOAD_URL}"
+# archive.apache.org throttles heavy automated downloads (to 6-12 Mbps), which made this init
+# action time out on most nights, so download copies staged once in GCS instead. The upstream
+# URLs are only a fallback. A cluster can point at another staging location with the
+# 'flink-staging-uri' metadata key (e.g. for testing in another project).
+STAGING_URI="$(curl -sf -H 'Metadata-Flavor: Google' \
+  http://metadata.google.internal/computeMetadata/v1/instance/attributes/flink-staging-uri || true)"
+STAGING_URI="${STAGING_URI:-gs://flink-bq-connector-nightly-job/flink-bq-connector-scripts/flink-${FLINK_VERSION}}"
+
+# fetch <file name> <destination> <upstream URL>
+fetch() {
+  if gcloud storage cp "${STAGING_URI}/$1" "$2"; then
+    return
+  fi
+  echo "WARNING: could not copy $1 from ${STAGING_URI}; downloading it from $3" >&2
+  wget -q --timeout=60 --tries=3 -O "$2" "$3"
+}
+
+fetch "${FLINK_TAR}" "/tmp/${FLINK_TAR}" \
+  "https://archive.apache.org/dist/flink/flink-${FLINK_VERSION}/${FLINK_TAR}"
 tar -xzf "/tmp/${FLINK_TAR}" -C /usr/lib
 
 # Stop any running Flink HistoryServer or processes
@@ -36,7 +54,8 @@ cp /usr/lib/flink/opt/flink-gs-fs-hadoop-*.jar /usr/lib/flink/plugins/gs-fs-hado
 find /usr/lib/hadoop/ /usr/lib/hadoop-hdfs/ /usr/lib/hadoop-mapreduce/ /usr/lib/hadoop-yarn/ -type f -name "*.jar" ! -name "*test*" ! -name "commons-cli-*" ! -name "slf4j-*" ! -name "log4j-*" ! -name "reload4j-*" -exec ln -sf {} /usr/lib/flink/lib/ \; 2>/dev/null || true
 # Flink 2.0+ deprecated and moved YARN support out of the main distribution.
 # Dataproc requires YARN to submit jobs, so we must manually download the flink-yarn plugin.
-wget -q -O /usr/lib/flink/lib/flink-yarn-${FLINK_VERSION}.jar "https://repo1.maven.org/maven2/org/apache/flink/flink-yarn/${FLINK_VERSION}/flink-yarn-${FLINK_VERSION}.jar"
+fetch "${FLINK_YARN_JAR}" "/usr/lib/flink/lib/${FLINK_YARN_JAR}" \
+  "https://repo1.maven.org/maven2/org/apache/flink/flink-yarn/${FLINK_VERSION}/${FLINK_YARN_JAR}"
 
 ln -sf /usr/lib/flink/bin/flink /usr/bin/flink
 
