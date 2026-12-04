@@ -280,7 +280,10 @@ public class BigQueryIntegrationTest {
                             + " --exactly-once <set for sink via 'EXACTLY ONCE' approach>"
                             + " --enable-table-creation <set for creating BQ table in sink>"
                             + " --mode <source type>"
-                            + " --file-discovery-interval <minutes between checking new files>");
+                            + " --file-discovery-interval <minutes between checking new files>"
+                            + " --views-enabled <set to read a BigQuery view>"
+                            + " --mat-project <project for materialized views>"
+                            + " --mat-dataset <dataset for materialized views>");
             return;
         }
         String sourceGcpProjectName = parameterTool.getRequired("gcp-source-project");
@@ -299,7 +302,9 @@ public class BigQueryIntegrationTest {
         Integer timeoutTimePeriod = parameterTool.getInt("timeout", 18);
         Integer fileDiscoveryInterval = parameterTool.getInt("file-discovery-interval", 10);
 
-        // Custom view materialization parameters
+        // Custom view materialization parameters. Views are off unless requested, because the
+        // Table API rejects views-enabled without a materialization dataset.
+        boolean viewsEnabled = parameterTool.getBoolean("views-enabled", false);
         String matProject = parameterTool.get("mat-project");
         String matDataset = parameterTool.get("mat-dataset");
         String billProject = parameterTool.get("bill-project");
@@ -329,6 +334,7 @@ public class BigQueryIntegrationTest {
                                 isExactlyOnceEnabled,
                                 sinkParallelism,
                                 enableTableCreation,
+                                viewsEnabled,
                                 matProject,
                                 matDataset,
                                 billProject);
@@ -371,6 +377,7 @@ public class BigQueryIntegrationTest {
                                 isExactlyOnceEnabled,
                                 sinkParallelism,
                                 enableTableCreation,
+                                viewsEnabled,
                                 matProject,
                                 matDataset,
                                 billProject);
@@ -403,6 +410,7 @@ public class BigQueryIntegrationTest {
                                 sourceDatasetName,
                                 sourceTableName,
                                 recordPropertyToAggregate,
+                                viewsEnabled,
                                 matProject,
                                 matDataset,
                                 billProject);
@@ -428,6 +436,7 @@ public class BigQueryIntegrationTest {
             boolean exactlyOnce,
             Integer sinkParallelism,
             boolean enableTableCreation,
+            boolean viewsEnabled,
             String matProject,
             String matDataset,
             String billProject)
@@ -442,7 +451,7 @@ public class BigQueryIntegrationTest {
                         .setProjectId(sourceGcpProjectName)
                         .setDataset(sourceDatasetName)
                         .setTable(sourceTableName)
-                        .setViewsEnabled(true)
+                        .setViewsEnabled(viewsEnabled)
                         .setMaterializationProject(matProject)
                         .setMaterializationDataset(matDataset)
                         .setBillingProject(billProject)
@@ -631,6 +640,7 @@ public class BigQueryIntegrationTest {
             String datasetName,
             String tableName,
             String recordPropertyToAggregate,
+            boolean viewsEnabled,
             String matProject,
             String matDataset,
             String billProject)
@@ -647,7 +657,7 @@ public class BigQueryIntegrationTest {
                                                 .setProjectId(projectName)
                                                 .setDataset(datasetName)
                                                 .setTable(tableName)
-                                                .setViewsEnabled(true)
+                                                .setViewsEnabled(viewsEnabled)
                                                 .setMaterializationProject(matProject)
                                                 .setMaterializationDataset(matDataset)
                                                 .setBillingProject(billProject)
@@ -690,6 +700,7 @@ public class BigQueryIntegrationTest {
             boolean isExactlyOnce,
             Integer sinkParallelism,
             boolean enableTableCreation,
+            boolean viewsEnabled,
             String matProject,
             String matDataset,
             String billProject)
@@ -705,7 +716,7 @@ public class BigQueryIntegrationTest {
                         .setProjectId(sourceGcpProjectName)
                         .setDataset(sourceDatasetName)
                         .setTable(sourceTableName)
-                        .setViewsEnabled(true)
+                        .setViewsEnabled(viewsEnabled)
                         .setMaterializationProject(matProject)
                         .setMaterializationDataset(matDataset)
                         .setBillingProject(billProject)
@@ -717,7 +728,7 @@ public class BigQueryIntegrationTest {
                         .dataset(sourceDatasetName)
                         .table(sourceTableName)
                         .testMode(false)
-                        .viewsEnabled(true)
+                        .viewsEnabled(viewsEnabled)
                         .materializationProject(matProject)
                         .materializationDataset(matDataset)
                         .billingProject(billProject)
