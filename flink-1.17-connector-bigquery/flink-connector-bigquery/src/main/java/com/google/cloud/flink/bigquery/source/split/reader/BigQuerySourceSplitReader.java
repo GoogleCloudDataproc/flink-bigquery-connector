@@ -430,7 +430,7 @@ public class BigQuerySourceSplitReader implements SplitReader<GenericRecord, Big
                             new ProjectedAvroReader(
                                     avroSchema,
                                     ProjectedAvroReader.projectSchema(
-                                            avroSchema, readOptions.getColumnNames()));
+                                            avroSchema, readOptions.getProjectedAvroPaths()));
                 }
                 avroReader.reset(response.getAvroRows());
                 continue;

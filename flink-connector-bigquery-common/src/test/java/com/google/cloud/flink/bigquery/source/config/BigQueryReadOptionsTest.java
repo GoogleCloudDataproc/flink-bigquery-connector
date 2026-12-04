@@ -19,6 +19,10 @@ package com.google.cloud.flink.bigquery.source.config;
 import com.google.cloud.flink.bigquery.common.config.BigQueryConnectOptions;
 import org.junit.Test;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
 import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.assertThrows;
 
@@ -118,6 +122,49 @@ public class BigQueryReadOptionsTest {
                 .isEqualTo(
                         "The preferred min number of streams (21) should not exceed the max"
                                 + " number of streams (20).");
+    }
+
+    @Test
+    public void avroDecodePathsDefaultToEmptyAndTakePartInEquality() {
+        BigQueryReadOptions defaults = optionsBuilder().build();
+        assertThat(defaults.getAvroDecodePaths()).isEmpty();
+        BigQueryReadOptions withPaths =
+                defaults.toBuilder().setAvroDecodePaths(Arrays.asList("id")).build();
+        BigQueryReadOptions samePaths =
+                defaults.toBuilder()
+                        .setAvroDecodePaths(new ArrayList<>(Arrays.asList("id")))
+                        .build();
+        assertThat(withPaths).isNotEqualTo(defaults);
+        assertThat(withPaths).isEqualTo(samePaths);
+        assertThat(withPaths.hashCode()).isEqualTo(samePaths.hashCode());
+    }
+
+    @Test
+    public void projectedAvroPathsFallBackToTheColumnNames() {
+        BigQueryReadOptions options =
+                optionsBuilder().setColumnNames(Arrays.asList("id", "items")).build();
+        assertThat(options.getProjectedAvroPaths()).containsExactly("id", "items").inOrder();
+        options = options.toBuilder().setAvroDecodePaths(Arrays.asList("id", "items.keep")).build();
+        assertThat(options.getProjectedAvroPaths()).containsExactly("id", "items.keep").inOrder();
+    }
+
+    @Test
+    public void keepsACopyOfTheAvroDecodePaths() {
+        List<String> paths = new ArrayList<>(Arrays.asList("id", "items.keep"));
+        BigQueryReadOptions options = optionsBuilder().setAvroDecodePaths(paths).build();
+        paths.add("items.drop");
+        assertThat(options.getAvroDecodePaths()).containsExactly("id", "items.keep").inOrder();
+        assertThrows(
+                UnsupportedOperationException.class,
+                () -> options.getAvroDecodePaths().add("items.drop"));
+    }
+
+    @Test
+    public void rejectsNullAvroDecodePaths() {
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> optionsBuilder().setAvroDecodePaths(Arrays.asList("id", null)).build());
+        assertThrows(NullPointerException.class, () -> optionsBuilder().setAvroDecodePaths(null));
     }
 
     private static BigQueryReadOptions.Builder optionsBuilder() {

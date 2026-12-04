@@ -27,7 +27,9 @@ import org.threeten.bp.Instant;
 import javax.annotation.Nullable;
 
 import java.io.Serializable;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -59,6 +61,23 @@ public abstract class BigQueryReadOptions implements Serializable {
     public abstract Integer getMaxRecordsPerSplitFetch();
 
     public abstract Integer getAvroProjectedBatchSize();
+
+    /**
+     * Avro field paths the projected decoder keeps, down to the declared fields inside array
+     * elements, which a read session cannot select. Empty keeps the session's column names.
+     *
+     * <p>These paths only take effect when {@link #getAvroProjectedBatchSize()} is above zero. They
+     * do not change the read session's selected fields, which come from {@link #getColumnNames()}.
+     */
+    public abstract List<String> getAvroDecodePaths();
+
+    /**
+     * The field paths the projected Avro decoder keeps: the Avro decode paths if there are any,
+     * otherwise the column names.
+     */
+    public final List<String> getProjectedAvroPaths() {
+        return getAvroDecodePaths().isEmpty() ? getColumnNames() : getAvroDecodePaths();
+    }
 
     public abstract Integer getParallelism();
 
@@ -108,6 +127,7 @@ public abstract class BigQueryReadOptions implements Serializable {
         return Objects.hash(
                 getColumnNames(),
                 getAvroProjectedBatchSize(),
+                getAvroDecodePaths(),
                 getRowRestriction(),
                 getSnapshotTimestampInMillis(),
                 getMaxStreamCount(),
@@ -131,6 +151,7 @@ public abstract class BigQueryReadOptions implements Serializable {
         return Objects.equals(this.getColumnNames(), other.getColumnNames())
                 && Objects.equals(
                         this.getAvroProjectedBatchSize(), other.getAvroProjectedBatchSize())
+                && Objects.equals(this.getAvroDecodePaths(), other.getAvroDecodePaths())
                 && Objects.equals(this.getRowRestriction(), other.getRowRestriction())
                 && Objects.equals(
                         this.getSnapshotTimestampInMillis(), other.getSnapshotTimestampInMillis())
@@ -161,6 +182,7 @@ public abstract class BigQueryReadOptions implements Serializable {
                 .setMaxStreamCount(0)
                 .setMaxRecordsPerSplitFetch(10000)
                 .setAvroProjectedBatchSize(0)
+                .setAvroDecodePaths(Arrays.asList())
                 .setParallelism(0)
                 .setSnapshotTimestampInMillis(null);
     }
@@ -236,9 +258,9 @@ public abstract class BigQueryReadOptions implements Serializable {
 
         /**
          * Enables projected, incremental Avro decoding, with at most this many decoded rows per
-         * fetch. The decoder skips the fields outside the column names, and replaces {@code
-         * maxRecordsPerSplitFetch} for the enabled path. This is a row-count bound, not a memory
-         * guarantee. Values above {@link
+         * fetch. The decoder skips fields outside {@code avroDecodePaths}, or {@code columnNames}
+         * when that list is empty, and replaces {@code maxRecordsPerSplitFetch} for the enabled
+         * path. This is a row-count bound, not a memory guarantee. Values above {@link
          * BigQueryReadOptions#AVRO_PROJECTED_BATCH_SIZE_WARNING_THRESHOLD} log a warning.
          *
          * @param batchSize The maximum number of decoded rows per fetch. Zero, the default, keeps
@@ -246,6 +268,20 @@ public abstract class BigQueryReadOptions implements Serializable {
          * @return This {@link Builder} instance.
          */
         public abstract Builder setAvroProjectedBatchSize(Integer batchSize);
+
+        /**
+         * Sets the Avro field paths the projected decoder keeps, down to the declared fields inside
+         * array elements. The paths only take effect when the projected Avro batch size is above
+         * zero, and do not change the read session's selected fields, which come from the column
+         * names. An empty list keeps the column names.
+         *
+         * @param paths The dotted Avro field paths to keep. The list and its paths must not be
+         *     null. The options keep a copy of the list.
+         * @return This {@link Builder} instance.
+         */
+        public abstract Builder setAvroDecodePaths(List<String> paths);
+
+        abstract List<String> getAvroDecodePaths();
 
         /**
          * Sets the parallelism of the source, used to compute effective stream counts when {@code
@@ -272,6 +308,12 @@ public abstract class BigQueryReadOptions implements Serializable {
          * @return A {@link BigQueryReadOptions} instance.
          */
         public final BigQueryReadOptions build() {
+            List<String> decodePaths = getAvroDecodePaths();
+            Preconditions.checkArgument(
+                    decodePaths.stream().noneMatch(Objects::isNull),
+                    "The Avro decode paths must not contain null.");
+            // copy the paths, so later changes to the caller's list cannot change these options
+            setAvroDecodePaths(Collections.unmodifiableList(new ArrayList<>(decodePaths)));
             BigQueryReadOptions readOptions = autoBuild();
             Preconditions.checkState(
                     readOptions.getAvroProjectedBatchSize() >= 0,
