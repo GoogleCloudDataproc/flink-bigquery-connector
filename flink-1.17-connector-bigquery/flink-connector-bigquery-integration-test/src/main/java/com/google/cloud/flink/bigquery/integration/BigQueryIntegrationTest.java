@@ -198,7 +198,10 @@ public class BigQueryIntegrationTest {
                             + " --exactly-once <set for sink via 'EXACTLY ONCE' approach>"
                             + " --enable-table-creation <set for creating BQ table in sink>"
                             + " --mode <source type>"
-                            + " --file-discovery-interval <minutes between checking new files>");
+                            + " --file-discovery-interval <minutes between checking new files>"
+                            + " --views-enabled <set to read a BigQuery view (Table API only)>"
+                            + " --mat-project <project for materialized views>"
+                            + " --mat-dataset <dataset for materialized views>");
             return;
         }
         String sourceGcpProjectName = parameterTool.getRequired("gcp-source-project");
@@ -216,6 +219,11 @@ public class BigQueryIntegrationTest {
         String mode = parameterTool.get("mode", "bounded");
         Integer timeoutTimePeriod = parameterTool.getInt("timeout", 18);
         Integer fileDiscoveryInterval = parameterTool.getInt("file-discovery-interval", 10);
+
+        // View materialization parameters, used by the bounded Table API job only.
+        boolean viewsEnabled = parameterTool.getBoolean("views-enabled", false);
+        String matProject = parameterTool.get("mat-project");
+        String matDataset = parameterTool.get("mat-dataset");
 
         String recordPropertyToAggregate;
         String sourceDatasetName;
@@ -241,7 +249,10 @@ public class BigQueryIntegrationTest {
                                 destTableName,
                                 isExactlyOnceEnabled,
                                 sinkParallelism,
-                                enableTableCreation);
+                                enableTableCreation,
+                                viewsEnabled,
+                                matProject,
+                                matDataset);
                         break;
                     case "unbounded":
                         gcsSourceUri = parameterTool.getRequired("gcs-source-uri");
@@ -570,6 +581,9 @@ public class BigQueryIntegrationTest {
      * @param isExactlyOnce Boolean value, True if exactly-once mode, false otherwise.
      * @param sinkParallelism Sink's parallelism.
      * @param enableTableCreation Create BQ table in sink.
+     * @param viewsEnabled Allow the source to be a BigQuery view.
+     * @param matProject Project for the materialized view, or null for the source project.
+     * @param matDataset Dataset for the materialized view; required when reading a view.
      * @throws Exception in a case of error, obtaining Table Descriptor.
      */
     private static void runBoundedSQLFlinkJob(
@@ -581,7 +595,10 @@ public class BigQueryIntegrationTest {
             String destTableName,
             boolean isExactlyOnce,
             Integer sinkParallelism,
-            boolean enableTableCreation)
+            boolean enableTableCreation,
+            boolean viewsEnabled,
+            String matProject,
+            String matDataset)
             throws Exception {
 
         final StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
@@ -594,6 +611,9 @@ public class BigQueryIntegrationTest {
                         .setProjectId(sourceGcpProjectName)
                         .setDataset(sourceDatasetName)
                         .setTable(sourceTableName)
+                        .setViewsEnabled(viewsEnabled)
+                        .setMaterializationProject(matProject)
+                        .setMaterializationDataset(matDataset)
                         .build();
         // Declare Read Options.
         BigQueryTableConfig readTableConfig =
@@ -602,6 +622,9 @@ public class BigQueryIntegrationTest {
                         .dataset(sourceDatasetName)
                         .table(sourceTableName)
                         .testMode(false)
+                        .viewsEnabled(viewsEnabled)
+                        .materializationProject(matProject)
+                        .materializationDataset(matDataset)
                         .build();
 
         // Register the Source Table

@@ -165,6 +165,22 @@ case $STEP in
     exit
     ;;
 
+  # Run the bounded Table API e2e test that reads a BigQuery view.
+  e2e_bounded_table_api_view_test)
+    IS_SQL=True
+    ENABLE_TABLE_CREATION=True
+    IS_EXACTLY_ONCE_ENABLED=False
+    # Create a short-lived view over the all datatypes table. The connector materializes the view
+    # into a temporary table in MATERIALIZATION_DATASET and reads from that table.
+    VIEW_NAME="${TABLE_NAME_SOURCE_ALL_DATATYPES_TABLE}_view_$(date +"%Y%m%d%H%M%S")"
+    bq mk --project_id="$PROJECT_NAME" --expiration 3600 --use_legacy_sql=false \
+      --view "SELECT * FROM \`$PROJECT_NAME.$DATASET_NAME.$TABLE_NAME_SOURCE_ALL_DATATYPES_TABLE\`" \
+      "$PROJECT_NAME:$DATASET_NAME.$VIEW_NAME"
+    export MATERIALIZATION_DATASET="$DATASET_NAME"
+    run_read_write_test "$PROJECT_ID" "$REGION_SMALL_TEST_FILE" "$CLUSTER_SMALL_TEST_FILE" "$PROJECT_NAME" "$DATASET_NAME" "$VIEW_NAME" "$VIEW_NAME" "$IS_EXACTLY_ONCE_ENABLED" "bounded" "$PROPERTIES_SMALL_BOUNDED_JOB" "$SINK_PARALLELISM_SMALL_BOUNDED_JOB" "$IS_SQL" "$ENABLE_TABLE_CREATION"
+    exit
+    ;;
+
   # Run the large table bounded e2e test.
   e2e_bounded_large_table_test)
     # Run the large table test.

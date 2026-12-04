@@ -28,5 +28,12 @@ then
   # Set the expiration time to 1 hour.
   bq update --expiration 3600 "$DATASET_NAME"."$DESTINATION_TABLE_NAME"
 fi
+# Reading a BigQuery view needs view support and a dataset for the materialized result.
+# (The ${a[@]+...} form keeps an empty array safe under 'set -u' on older bash versions.)
+VIEW_ARGS=()
+if [ -n "${MATERIALIZATION_DATASET:-}" ]
+then
+  VIEW_ARGS=(--views-enabled True --mat-project "$PROJECT_NAME" --mat-dataset "$MATERIALIZATION_DATASET")
+fi
 # Run the sink JAR JOB
-gcloud dataproc jobs submit flink --id "$JOB_ID" --jar="$GCS_JAR_LOCATION" --cluster="$CLUSTER_NAME" --region="$REGION" --properties="$PROPERTIES" -- --gcp-source-project "$PROJECT_NAME" --bq-source-dataset "$DATASET_NAME" --bq-source-table "$SOURCE" --gcp-dest-project "$PROJECT_NAME" --bq-dest-dataset "$DATASET_NAME" --bq-dest-table "$DESTINATION_TABLE_NAME" --sink-parallelism "$BOUNDED_JOB_SINK_PARALLELISM" --is-sql "$IS_SQL" --exactly-once "$IS_EXACTLY_ONCE_ENABLED" --enable-table-creation "$ENABLE_TABLE_CREATION"
+gcloud dataproc jobs submit flink --id "$JOB_ID" --jar="$GCS_JAR_LOCATION" --cluster="$CLUSTER_NAME" --region="$REGION" --properties="$PROPERTIES" -- --gcp-source-project "$PROJECT_NAME" --bq-source-dataset "$DATASET_NAME" --bq-source-table "$SOURCE" --gcp-dest-project "$PROJECT_NAME" --bq-dest-dataset "$DATASET_NAME" --bq-dest-table "$DESTINATION_TABLE_NAME" --sink-parallelism "$BOUNDED_JOB_SINK_PARALLELISM" --is-sql "$IS_SQL" --exactly-once "$IS_EXACTLY_ONCE_ENABLED" --enable-table-creation "$ENABLE_TABLE_CREATION" ${VIEW_ARGS[@]+"${VIEW_ARGS[@]}"}
