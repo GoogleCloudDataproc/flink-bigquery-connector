@@ -2,12 +2,21 @@ steps:
   # 1. Create a Docker image containing flink-bigquery-connector repo
   - name: 'gcr.io/cloud-builders/docker'
     id: 'docker-build'
+    waitFor: ['-']
     args: ['build', '--tag=gcr.io/$PROJECT_ID/dataproc-flink-bigquery-connector-presubmit', '-f', 'cloudbuild/presubmit/Dockerfile', '.']
+
+  # 1b. Create a Docker image with gcloud/bq and Python for local mini-cluster e2e tests
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'docker-build-e2e'
+    waitFor: ['-']
+    args: ['build', '--tag=gcr.io/$PROJECT_ID/dataproc-flink-bigquery-connector-presubmit-e2e', '-f', 'cloudbuild/nightly/Dockerfile', '.']
 
 # 2. Fetch maven and dependencies
   - name: 'gcr.io/$PROJECT_ID/dataproc-flink-bigquery-connector-presubmit'
     id: 'init'
-    waitFor: ['docker-build']
+    # Also wait for docker-build-e2e, whose build context is the whole workspace, so it never
+    # overlaps with init writing the Maven repository into /workspace.
+    waitFor: ['docker-build', 'docker-build-e2e']
     entrypoint: 'bash'
     args: ['/workspace/cloudbuild/presubmit/presubmit.sh', 'init']
     env:
@@ -21,6 +30,27 @@ steps:
     args: ['/workspace/cloudbuild/presubmit/presubmit.sh', 'tests']
     env:
     - 'CODECOV_TOKEN=${_CODECOV_TOKEN}'
+
+# 4. Run bounded BigQuery e2e scenarios on a local Flink mini-cluster (parallel with unit-tests)
+  - name: 'gcr.io/$PROJECT_ID/dataproc-flink-bigquery-connector-presubmit-e2e'
+    id: 'e2e-tests-1.17'
+    waitFor: ['init', 'docker-build-e2e']
+    entrypoint: 'bash'
+    args: ['/workspace/cloudbuild/presubmit/e2e.sh', '1.17']
+    env:
+    - 'PROJECT_ID=$PROJECT_ID'
+    - 'DATASET_NAME=write_testing_dataset'
+    - 'BUILD_ID=$BUILD_ID'
+
+  - name: 'gcr.io/$PROJECT_ID/dataproc-flink-bigquery-connector-presubmit-e2e'
+    id: 'e2e-tests-2.1'
+    waitFor: ['init', 'docker-build-e2e']
+    entrypoint: 'bash'
+    args: ['/workspace/cloudbuild/presubmit/e2e.sh', '2.1']
+    env:
+    - 'PROJECT_ID=$PROJECT_ID'
+    - 'DATASET_NAME=write_testing_dataset'
+    - 'BUILD_ID=$BUILD_ID'
 
 # Tests take around 20 mins in general.
 timeout: 1800s
