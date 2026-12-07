@@ -95,6 +95,12 @@ trap 'rm -f "${CP_FILE}"' EXIT
 
 # Put the integration-test jar first so its shaded connector classes take precedence.
 RUNTIME_CP="$(cat "${CP_FILE}")"
+# An empty classpath would leave a trailing ':' (which Java reads as the current directory) and
+# fail later with missing Flink classes, so stop here with a clear error instead.
+if [[ -z "${RUNTIME_CP}" ]]; then
+  echo "ERROR: Resolved an empty Flink ${FLINK_FULL_VERSION} runtime classpath from e2e/pom.xml." >&2
+  exit 1
+fi
 readonly CLASSPATH="${IT_JAR}:${RUNTIME_CP}"
 
 if [[ -n "${JAVA_HOME:-}" ]]; then
