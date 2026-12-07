@@ -69,8 +69,19 @@ systemctl restart flink-history-server || true
 # We must start a background session aggressively here so jobs can natively latch on.
 ROLE="$(/usr/share/google/get_metadata_value attributes/dataproc-role)"
 if [[ "${ROLE}" == 'Master' ]]; then
+  # Init actions run on all nodes at once, so the workers' NodeManagers may not have registered
+  # with YARN yet. Starting the session then fails with "maximum number of virtual cores 0", and
+  # every job on the cluster silently does nothing, so wait for a running NodeManager first.
+  for _ in $(seq 1 60); do
+    if yarn node -list -states RUNNING 2>/dev/null | grep -q 'Total Nodes:[1-9]'; then
+      break
+    fi
+    sleep 5
+  done
+  yarn node -list -states RUNNING || true
   echo "Booting detached Flink 2.1 YARN Session cluster..."
-  sudo -H -u flink bash -c 'export HADOOP_CONF_DIR=/etc/hadoop/conf && /usr/lib/flink/bin/yarn-session.sh -d -jm 2g -tm 2g -s 2' || true
+  # No '|| true': without a session, jobs can't run, so fail cluster creation instead.
+  sudo -H -u flink bash -c 'export HADOOP_CONF_DIR=/etc/hadoop/conf && /usr/lib/flink/bin/yarn-session.sh -d -jm 2g -tm 2g -s 2'
 fi
 
 echo "Flink ${FLINK_VERSION} installation complete."
