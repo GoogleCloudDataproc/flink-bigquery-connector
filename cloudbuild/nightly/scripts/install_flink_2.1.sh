@@ -72,13 +72,19 @@ if [[ "${ROLE}" == 'Master' ]]; then
   # Init actions run on all nodes at once, so the workers' NodeManagers may not have registered
   # with YARN yet. Starting the session then fails with "maximum number of virtual cores 0", and
   # every job on the cluster silently does nothing, so wait for a running NodeManager first.
-  for _ in $(seq 1 60); do
-    if yarn node -list -states RUNNING 2>/dev/null | grep -q 'Total Nodes:[1-9]'; then
+  nodes_running=false
+  for _ in {1..60}; do
+    if yarn node -list -states RUNNING 2>/dev/null | grep -q 'Total Nodes: *[1-9]'; then
+      nodes_running=true
       break
     fi
     sleep 5
   done
   yarn node -list -states RUNNING || true
+  if [[ "${nodes_running}" != true ]]; then
+    echo "ERROR: No running YARN NodeManagers after 5 minutes; can't start the Flink session." >&2
+    exit 1
+  fi
   echo "Booting detached Flink 2.1 YARN Session cluster..."
   # No '|| true': without a session, jobs can't run, so fail cluster creation instead.
   sudo -H -u flink bash -c 'export HADOOP_CONF_DIR=/etc/hadoop/conf && /usr/lib/flink/bin/yarn-session.sh -d -jm 2g -tm 2g -s 2'
