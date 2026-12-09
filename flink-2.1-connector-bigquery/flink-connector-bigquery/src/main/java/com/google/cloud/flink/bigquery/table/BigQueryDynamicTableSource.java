@@ -396,6 +396,10 @@ public class BigQueryDynamicTableSource
             String currentRestriction,
             Optional<TablePartitionInfo> partitionInfo,
             List<Map<String, String>> remainingPartitions) {
+        if (remainingPartitions.isEmpty()) {
+            // Flink removed the partition predicates, so an empty selection must read nothing.
+            return "FALSE";
+        }
         /**
          * given the specification, partition restriction comes before the filter application, so we
          * just set the row restriction here.
