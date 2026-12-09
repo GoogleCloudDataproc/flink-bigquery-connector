@@ -342,8 +342,16 @@ abstract class BaseWriter<IN> implements SinkWriter<IN> {
     ByteString getProtoRow(IN element) throws BigQuerySerializationException {
         ByteString protoRow;
         if (cdcEnabled) {
-            String changeType = cdcChangeTypeProvider.getChangeType(element);
-            String sequenceNumber = serializer.extractSequenceNumber(element, cdcSequenceField);
+            String changeType;
+            String sequenceNumber;
+            try {
+                changeType = cdcChangeTypeProvider.getChangeType(element);
+                sequenceNumber = serializer.extractSequenceNumber(element, cdcSequenceField);
+            } catch (UnsupportedOperationException e) {
+                throw e;
+            } catch (RuntimeException e) {
+                throw new BigQuerySerializationException("Unable to serialize CDC metadata", e);
+            }
             protoRow = serializer.serializeWithCdc(element, changeType, sequenceNumber);
         } else {
             protoRow = serializer.serialize(element);
