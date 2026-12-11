@@ -87,9 +87,8 @@ public class SplitDiscoverer {
     /**
      * Creates the BigQuery Storage Read session the arguments describe and returns it whole, with
      * BigQuery's stream list and its estimates of the rows and bytes the session will scan. Used by
-     * {@link #discoverSplits} for the streams and by runtime parallelism inference for the
-     * estimates. A view is materialized first, so callers that only need an estimate should check
-     * for a view before calling.
+     * {@link #discoverSplits} for the streams. Looks up whether the table is a view and
+     * materializes a view first.
      *
      * @param connectionOptions The BigQuery connection options
      * @param format The format of the data returned by BigQuery
@@ -110,6 +109,13 @@ public class SplitDiscoverer {
             Optional<Long> snapshotTimeInMillis,
             Integer maxStreamCount,
             Integer preferredMinStreamCount) {
+        boolean isView =
+                BigQueryServicesFactory.instance(connectionOptions)
+                        .queryClient()
+                        .isView(
+                                connectionOptions.getProjectId(),
+                                connectionOptions.getDataset(),
+                                connectionOptions.getTable());
         return createReadSession(
                 connectionOptions,
                 format,
@@ -118,13 +124,17 @@ public class SplitDiscoverer {
                 snapshotTimeInMillis,
                 maxStreamCount,
                 preferredMinStreamCount,
+                isView,
                 null);
     }
 
     /**
      * Same as {@link #createReadSession(BigQueryConnectOptions, DataFormat, List, String, Optional,
-     * Integer, Integer)}, with a deadline on the session creation RPC.
+     * Integer, Integer)}, for a caller that already knows whether the table is a view, with an
+     * optional deadline on the session creation RPC. Used by runtime parallelism inference, which
+     * only wants the estimates of a table.
      *
+     * @param isView Whether the table is a view; a view is materialized first.
      * @param deadline How long the {@code CreateReadSession} call may take, retries included,
      *     before it fails; {@code null} keeps the storage client's own timeouts.
      */
@@ -136,6 +146,7 @@ public class SplitDiscoverer {
             Optional<Long> snapshotTimeInMillis,
             Integer maxStreamCount,
             Integer preferredMinStreamCount,
+            boolean isView,
             @Nullable Duration deadline) {
         try (BigQueryServices.StorageReadClient client =
                 BigQueryServicesFactory.instance(connectionOptions).storageRead()) {
@@ -150,7 +161,6 @@ public class SplitDiscoverer {
 
             String finalRowRestriction = rowRestriction;
             String srcTable;
-            boolean isView = queryClient.isView(project, dataset, table);
             if (isView) {
                 if (!connectionOptions.getViewsEnabled()) {
                     throw new IllegalStateException(

@@ -206,6 +206,7 @@ public abstract class BigQuerySource<OUT>
             }
             // Only the estimate is wanted, so request a single stream: a wider throwaway session
             // would hold unused streams until it expires and count against Storage Read API quotas.
+            // The table is not a view (checked above), so the lookup is not repeated.
             ReadSession session =
                     SplitDiscoverer.createReadSession(
                             connectOptions,
@@ -215,6 +216,7 @@ public abstract class BigQuerySource<OUT>
                             readOptions.getSnapshotTimestampInMillis(),
                             ESTIMATION_STREAM_COUNT,
                             null,
+                            false,
                             INFERENCE_DEADLINE);
             if (session.getStreamsCount() == 0) {
                 // No streams: the table is empty or the row restriction pruned every partition.
@@ -282,7 +284,8 @@ public abstract class BigQuerySource<OUT>
         if (estimatedBytes <= 0 || bytesPerReader <= 0) {
             return bound;
         }
-        long readers = (estimatedBytes + bytesPerReader - 1) / bytesPerReader;
+        long readers =
+                estimatedBytes / bytesPerReader + (estimatedBytes % bytesPerReader == 0 ? 0 : 1);
         return (int) Math.max(1, Math.min(bound, readers));
     }
 

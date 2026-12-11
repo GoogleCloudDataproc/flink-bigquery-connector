@@ -170,6 +170,8 @@ public class BigQuerySourceTest {
         // the bound wins over a larger byte-derived answer; the estimate then decided nothing, so
         // the enumerator keeps BigQuery's stream choice rather than pinning 3 streams per reader
         assertInfers(10L << 30, null, 16L << 20, 4, 4, null);
+        // an estimate near Long.MAX_VALUE does not overflow: the bound applies
+        assertInfers(Long.MAX_VALUE, null, 16L << 20, 128, 128, null);
     }
 
     @Test
@@ -235,6 +237,12 @@ public class BigQuerySourceTest {
     /** Takes two hours to answer any session request, as the storage client would allow. */
     private static final StorageClientFaker.FakeBigQueryServices.FakeBigQueryStorageReadClient
             SLOW_CLIENT = tenGiBClient().withCreateReadSessionLatency(Duration.ofHours(2));
+
+    /** Reports the table as a table and counts the view lookups. */
+    private static final StorageClientFaker.FakeBigQueryServices.FakeQueryDataClient
+            TABLE_QUERY_CLIENT =
+                    new StorageClientFaker.FakeBigQueryServices.FakeQueryDataClient(
+                            true, null, null, null);
 
     /** Reports the table as a view. */
     private static final StorageClientFaker.FakeBigQueryServices.FakeQueryDataClient
@@ -361,6 +369,20 @@ public class BigQuerySourceTest {
         assertThat(source.inferParallelism(inferenceContext(128, 1L << 30))).isEqualTo(128);
         assertThat(RECORDING_CLIENT.getCreateReadSessionRequests()).isEmpty();
         assertThat(source.lastInferredParallelism()).isEmpty();
+    }
+
+    @Test
+    public void testEstimationLooksUpTheViewOnce() throws IOException {
+        BigQuerySource<GenericRecord> source =
+                BigQuerySource.readAvros(
+                        readOptionsAgainst(
+                                () ->
+                                        StorageClientFaker.FakeBigQueryTableServices.getInstance(
+                                                RECORDING_CLIENT, null, TABLE_QUERY_CLIENT)));
+        int lookupsBefore = TABLE_QUERY_CLIENT.getIsViewInvocations();
+        assertThat(source.inferParallelism(inferenceContext(128, 1L << 30))).isEqualTo(10);
+        // one lookup finds a table; creating the estimation session does not repeat it
+        assertThat(TABLE_QUERY_CLIENT.getIsViewInvocations() - lookupsBefore).isEqualTo(1);
     }
 
     @Test

@@ -157,6 +157,7 @@ public class StorageClientFaker {
             private boolean datasetExists;
             private String datasetRegion;
             private boolean isView;
+            private int isViewInvocations;
             private int tableExistsInvocations;
             private int createDatasetInvocations;
             private int createTableInvocations;
@@ -263,7 +264,12 @@ public class StorageClientFaker {
 
             @Override
             public Boolean isView(String project, String dataset, String table) {
+                isViewInvocations++;
                 return isView;
+            }
+
+            public int getIsViewInvocations() {
+                return isViewInvocations;
             }
 
             @Override
