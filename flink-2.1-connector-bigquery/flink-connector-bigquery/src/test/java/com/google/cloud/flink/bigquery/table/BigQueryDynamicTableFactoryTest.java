@@ -463,6 +463,102 @@ public class BigQueryDynamicTableFactoryTest {
     }
 
     @Test
+    public void testBigQuerySourceParallelismInferenceIsOnByDefault() throws IOException {
+        DynamicTableSource actual = FactoryMocks.createTableSource(SCHEMA, getRequiredOptions());
+
+        BigQueryDynamicTableSource source = (BigQueryDynamicTableSource) actual;
+        assertThat(BigQueryConnectorOptions.SOURCE_PARALLELISM_INFER.defaultValue()).isTrue();
+        assertThat(source.getReadOptions().getInferParallelism()).isTrue();
+        // no ceiling of its own: the scheduler's bound applies
+        assertNull(source.getReadOptions().getMaxInferredParallelism());
+        assertNull(source.getSourceParallelism());
+    }
+
+    @Test
+    public void testBigQuerySourceParallelismInferenceOptOut() throws IOException {
+        Map<String, String> properties = getRequiredOptions();
+        properties.put(BigQueryConnectorOptions.SOURCE_PARALLELISM_INFER.key(), "false");
+
+        BigQueryDynamicTableSource source =
+                (BigQueryDynamicTableSource) FactoryMocks.createTableSource(SCHEMA, properties);
+        assertThat(source.getReadOptions().getInferParallelism()).isFalse();
+        // opting out of inference does not fix a plan-time parallelism either
+        assertNull(source.getSourceParallelism());
+    }
+
+    @Test
+    public void testBigQuerySourceParallelismInferenceFlinkConfigDefault() throws IOException {
+        // table.exec.bigquery.infer-source-parallelism (Flink config) is the cluster-wide default;
+        // a table's own scan.parallelism.infer always wins over it
+        assertThat(inferParallelismWith(null, null)).isTrue();
+        assertThat(inferParallelismWith(false, null)).isFalse();
+        assertThat(inferParallelismWith(false, true)).isTrue();
+        assertThat(inferParallelismWith(true, false)).isFalse();
+    }
+
+    /**
+     * The inference flag of a source created with {@code flinkConfigDefault} as the Flink
+     * configuration's {@code table.exec.bigquery.infer-source-parallelism} and {@code tableOption}
+     * as the DDL's {@code scan.parallelism.infer} ({@code null}: unset).
+     */
+    private static boolean inferParallelismWith(Boolean flinkConfigDefault, Boolean tableOption) {
+        Configuration flinkConfig = new Configuration();
+        if (flinkConfigDefault != null) {
+            flinkConfig.set(
+                    BigQueryConnectorOptions.TABLE_EXEC_INFER_SOURCE_PARALLELISM,
+                    flinkConfigDefault);
+        }
+        Map<String, String> properties = getRequiredOptions();
+        if (tableOption != null) {
+            properties.put(
+                    BigQueryConnectorOptions.SOURCE_PARALLELISM_INFER.key(),
+                    tableOption.toString());
+        }
+        BigQueryDynamicTableSource source =
+                (BigQueryDynamicTableSource)
+                        FactoryMocks.createTableSource(SCHEMA, properties, flinkConfig);
+        return source.getReadOptions().getInferParallelism();
+    }
+
+    @Test
+    public void testBigQuerySourceWithParallelismInferenceCeiling() throws IOException {
+        Map<String, String> properties = getRequiredOptions();
+        properties.put(BigQueryConnectorOptions.SOURCE_PARALLELISM_MAX.key(), "160");
+
+        DynamicTableSource actual = FactoryMocks.createTableSource(SCHEMA, properties);
+
+        assertThat(actual).isInstanceOf(BigQueryDynamicTableSource.class);
+        BigQueryDynamicTableSource source = (BigQueryDynamicTableSource) actual;
+        // a ceiling on inference, not a plan-time parallelism: the source stays chainable
+        assertNull(source.getSourceParallelism());
+        assertThat(source.getReadOptions().getInferParallelism()).isTrue();
+        assertEquals(Integer.valueOf(160), source.getReadOptions().getMaxInferredParallelism());
+    }
+
+    @Test
+    public void testBigQuerySourceWithBytesPerReader() throws IOException {
+        Map<String, String> properties = getRequiredOptions();
+        properties.put(BigQueryConnectorOptions.SOURCE_PARALLELISM_BYTES_PER_READER.key(), "2gb");
+
+        BigQueryDynamicTableSource source =
+                (BigQueryDynamicTableSource) FactoryMocks.createTableSource(SCHEMA, properties);
+        assertEquals(Long.valueOf(2L << 30), source.getReadOptions().getInferenceBytesPerReader());
+
+        // 0 is the documented way to fall back to the scheduler's data volume per task
+        properties.put(BigQueryConnectorOptions.SOURCE_PARALLELISM_BYTES_PER_READER.key(), "0");
+        source = (BigQueryDynamicTableSource) FactoryMocks.createTableSource(SCHEMA, properties);
+        assertEquals(Long.valueOf(0L), source.getReadOptions().getInferenceBytesPerReader());
+    }
+
+    @Test
+    public void testBigQuerySourceRejectsNonPositiveMaxInferredParallelism() throws IOException {
+        assertSourceValidationRejects(
+                BigQueryConnectorOptions.SOURCE_PARALLELISM_MAX.key(),
+                "0",
+                "The max inferred parallelism should be positive when set.");
+    }
+
+    @Test
     public void testBigQuerySourceWithoutParallelism() throws IOException {
         DynamicTableSource actual = FactoryMocks.createTableSource(SCHEMA, getRequiredOptions());
 

@@ -569,11 +569,95 @@ The connector supports a number of options to configure the source.
 | `maxRecordsPerSplitFetch` | Integer            | Maximum number of records to read from a split once Flink requests fetch. If unspecified, the default value used is 10000. <br/>**Note**: Configuring this number too high may cause memory pressure in the task manager, depending on the BigQuery record's size and total rows on the stream. |
 | `avroProjectedBatchSize`  | Integer            | Opt in to projected, incremental Avro decoding with at most this many decoded rows per fetch. The decoder skips the fields outside `avroDecodePaths`, or `columnNames` when that list is empty, and this replaces `maxRecordsPerSplitFetch` for the enabled path. If unspecified, the default value 0 keeps the existing decoder. See [Opt-in bounded Avro decoding](#opt-in-bounded-avro-decoding). |
 | `avroDecodePaths`         | List&lt;String&gt; | Dotted Avro field paths that the projected decoder keeps, down to the declared fields inside array elements. Used only when `avroProjectedBatchSize` is above 0, and does not change the read session's selected fields. If unspecified, the decoder keeps `columnNames`. The Table API sets these paths from the declared column types. |
-| `maxStreamCount`          | Integer            | Maximum read streams to open during a read session. BigQuery can return fewer streams. If unspecified or 0, the maximum is 100× the source parallelism and the preferred minimum is 3× the source parallelism. An explicit maximum is also the preferred minimum unless `preferredMinStreamCount` is set. |
+| `maxStreamCount`          | Integer            | Maximum read streams to open during a read session. BigQuery can return fewer streams. If unspecified or 0, the maximum is 100× the source parallelism and the preferred minimum is 3× the source parallelism; when `inferParallelism` sized the source, both are 3× (at most 1000). An explicit maximum is also the preferred minimum unless `preferredMinStreamCount` is set. |
 | `preferredMinStreamCount` | Integer            | Optional preferred minimum read streams, independent of `maxStreamCount`. SQL: `read.streams.preferred-min-count`. Unset preserves the derived minimum above; 0 requests no preferred minimum. Nonnegative and no greater than the effective maximum (validated once parallelism is known for a derived maximum). |
 | `rowRestriction`          | String             | BigQuery SQL query for row filter pushdown. If unspecified, all rows are fetched.                                                                                                                                                                                                               |
 | `snapshotTimeInMillis`    | Long               | Time (in milliseconds since epoch) for the BigQuery table snapshot to read. If unspecified, the latest snapshot is read.                                                                                                                                                                        |
+| `inferParallelism`        | Boolean            | Flink 2.1 only. Infers the source parallelism at runtime under the adaptive batch scheduler. Default `true`. SQL: `scan.parallelism.infer`. See [Source parallelism in batch jobs](#source-parallelism-in-batch-jobs-flink-21). |
+| `maxInferredParallelism`  | Integer            | Flink 2.1 only. Upper bound for the inferred parallelism. If unspecified, the scheduler's upper bound applies. SQL: `scan.parallelism.max`. |
+| `inferenceBytesPerReader` | Long               | Flink 2.1 only. Bytes of BigQuery's scan estimate per reader; the inferred parallelism is the estimate divided by this, rounded up. Default 1 GiB; `0` uses the scheduler's `avg-data-volume-per-task`. SQL: `scan.parallelism.bytes-per-reader`. |
 
+#### Source parallelism in batch jobs (Flink 2.1)
+
+Under the adaptive batch scheduler (`execution.batch.adaptive.auto-parallelism.enabled`), the
+source infers its own parallelism at runtime (Flink's `DynamicParallelismInference`). This is on
+by default.
+
+**How the parallelism is chosen**
+
+- The source divides BigQuery's estimate of the bytes the read will scan by
+  `scan.parallelism.bytes-per-reader` (default 1 GiB), rounds up, and clamps the result to
+  `[1, bound]`.
+- The bound is `execution.batch.adaptive.auto-parallelism.default-source-parallelism`, capped by
+  `scan.parallelism.max`, by an explicit `read.streams.max-count`, and by BigQuery's limit of 1000
+  streams per session.
+- A read for which BigQuery creates no streams (an empty table, or a row restriction that prunes
+  every partition) gets 1. A view, a missing estimate, or an estimate that fails or takes longer
+  than 60 seconds gets the bound.
+- `'scan.parallelism.bytes-per-reader' = '0'` divides by the scheduler's
+  `avg-data-volume-per-task` instead. That is a 16 MiB shuffle-stage target, so most tables reach
+  the bound.
+- The scheduler only asks a source whose parallelism is undecided when the job graph is built
+  (`parallelism.default` left at `-1`). A table with `scan.parallelism` set is never asked.
+
+**Effect on a job**
+
+- A standalone source vertex runs at the inferred parallelism, which is at most the bound it
+  would have had without inference.
+- A source chained into a vertex whose inputs are all broadcast (for example a `CROSS JOIN` on a
+  one-row view) runs at the inferred parallelism instead of 1, because the scheduler takes the
+  answer as that vertex's minimum.
+- Sources that share a vertex run at the largest of their answers.
+
+**Turning it off**
+
+- For a table: `'scan.parallelism.infer' = 'false'`, or `setInferParallelism(false)` in the
+  DataStream API. The source then offers no opinion: a standalone source vertex takes the
+  scheduler's default source parallelism, and a source chained with only broadcast inputs runs
+  at 1.
+- For a query: `SELECT ... FROM t /*+ OPTIONS('scan.parallelism.infer' = 'false') */`.
+- For a cluster, job or SQL session: set `table.exec.bigquery.infer-source-parallelism` to
+  `false` in the Flink configuration, or run
+  `SET 'table.exec.bigquery.infer-source-parallelism' = 'false';`. It is the default for tables
+  whose DDL does not set `scan.parallelism.infer`; a table's own setting wins.
+
+**Costs and limits**
+
+- The estimate comes from table metadata. It reflects column projection and partition pruning,
+  but not clustering or the selectivity of the row restriction, so it is an upper bound. Use
+  `scan.parallelism.max` or a larger `scan.parallelism.bytes-per-reader` for heavily filtered
+  reads.
+- Each inferring source opens one extra single-stream read session per job run to get the
+  estimate. The Storage Read API cannot close a session, so that stream counts toward the
+  concurrent-stream quota until the session expires (about six hours).
+- When the estimate decided the parallelism and `read.streams.max-count` is unset, the read
+  session requests `3 × parallelism` streams (at most 1000) as both the maximum and the preferred
+  minimum. An explicit `read.streams.preferred-min-count` stays the preferred minimum. In every
+  other case the stream request is unchanged.
+
+**Compared with `scan.parallelism`**
+
+`scan.parallelism` fixes the parallelism at plan time, and the planner wraps a source whose
+parallelism differs from the job default in a rebalance exchange. Under `ALL_EXCHANGES_BLOCKING`
+that materializes the source's output once more and delays the next operator until the read
+ends. Inferred parallelism is decided after the job graph is built, so the source stays chained
+with the operators that follow it. Prefer inference when a job has several sources of different
+sizes.
+
+```sql
+CREATE TABLE big_table (...) WITH (
+    'connector' = 'bigquery',
+    ...
+    'scan.parallelism.max' = '160',              -- never more than 160 readers
+    'scan.parallelism.bytes-per-reader' = '2gb'  -- optional; default 1gb
+);
+
+CREATE TABLE legacy_table (...) WITH (
+    'connector' = 'bigquery',
+    ...
+    'scan.parallelism.infer' = 'false'           -- opt out
+);
+```
 
 ### Opt-in bounded Avro decoding
 

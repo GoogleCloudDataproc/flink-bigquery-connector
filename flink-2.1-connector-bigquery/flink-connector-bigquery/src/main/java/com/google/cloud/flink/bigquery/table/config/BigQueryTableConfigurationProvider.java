@@ -42,10 +42,15 @@ import java.util.stream.Collectors;
  */
 @Internal
 public class BigQueryTableConfigurationProvider {
+    /** The table's options (DDL {@code WITH}, hints, enrichment). */
     private final ReadableConfig config;
+
+    /** The Flink configuration the table is created under; supplies cluster-wide defaults. */
     private final ReadableConfig flinkConfig;
+
     private Optional<SerializableSupplier<BigQueryServices>> testingServices = Optional.empty();
 
+    /** Table options only; Flink-configuration defaults take their declared default values. */
     public BigQueryTableConfigurationProvider(ReadableConfig config) {
         this(config, new Configuration());
     }
@@ -173,6 +178,13 @@ public class BigQueryTableConfigurationProvider {
                 .setPreferredMinStreamCount(getPreferredMinStreamCount().orElse(null))
                 .setAvroProjectedBatchSize(
                         config.get(BigQueryConnectorOptions.AVRO_PROJECTED_BATCH_SIZE))
+                .setInferParallelism(getInferParallelism())
+                .setMaxInferredParallelism(
+                        config.getOptional(BigQueryConnectorOptions.SOURCE_PARALLELISM_MAX)
+                                .orElse(null))
+                .setInferenceBytesPerReader(
+                        config.get(BigQueryConnectorOptions.SOURCE_PARALLELISM_BYTES_PER_READER)
+                                .getBytes())
                 .setRowRestriction(config.get(BigQueryConnectorOptions.ROW_RESTRICTION))
                 .setColumnNames(
                         Optional.ofNullable(config.get(BigQueryConnectorOptions.COLUMNS_PROJECTION))
@@ -186,6 +198,19 @@ public class BigQueryTableConfigurationProvider {
                 .setBigQueryConnectOptions(translateBigQueryConnectOptions())
                 .setLimit(config.get(BigQueryConnectorOptions.LIMIT))
                 .build();
+    }
+
+    /**
+     * Whether the source infers its parallelism: the table's {@code scan.parallelism.infer} when
+     * set, else the Flink configuration's {@code table.exec.bigquery.infer-source-parallelism}.
+     */
+    public boolean getInferParallelism() {
+        return config.getOptional(BigQueryConnectorOptions.SOURCE_PARALLELISM_INFER)
+                .orElseGet(
+                        () ->
+                                flinkConfig.get(
+                                        BigQueryConnectorOptions
+                                                .TABLE_EXEC_INFER_SOURCE_PARALLELISM));
     }
 
     public BigQueryConnectOptions translateBigQueryConnectOptions() {

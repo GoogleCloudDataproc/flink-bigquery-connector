@@ -21,6 +21,7 @@ import org.apache.flink.annotation.Internal;
 import org.apache.flink.util.StringUtils;
 
 import com.google.api.gax.core.FixedCredentialsProvider;
+import com.google.api.gax.grpc.GrpcCallContext;
 import com.google.api.gax.retrying.RetrySettings;
 import com.google.api.gax.rpc.FixedHeaderProvider;
 import com.google.api.gax.rpc.HeaderProvider;
@@ -194,6 +195,30 @@ public class BigQueryServicesImpl implements BigQueryServices {
             CreateReadSessionRequest updatedRequest =
                     BigQueryUtils.updateWithQuotaProject(request, quotaProjectId);
             return client.createReadSession(updatedRequest);
+        }
+
+        @Override
+        public ReadSession createReadSession(
+                CreateReadSessionRequest request, java.time.Duration deadline) {
+            CreateReadSessionRequest updatedRequest =
+                    BigQueryUtils.updateWithQuotaProject(request, quotaProjectId);
+            // Call-level override of the client's two-hour createReadSession timeouts: the total
+            // and per-attempt timeouts both equal the deadline, so gax fails the call with
+            // DeadlineExceededException once it passes instead of retrying beyond it.
+            Duration gaxDeadline = Duration.ofMillis(deadline.toMillis());
+            RetrySettings bounded =
+                    client.getSettings()
+                            .createReadSessionSettings()
+                            .getRetrySettings()
+                            .toBuilder()
+                            .setTotalTimeout(gaxDeadline)
+                            .setInitialRpcTimeout(gaxDeadline)
+                            .setMaxRpcTimeout(gaxDeadline)
+                            .build();
+            return client.createReadSessionCallable()
+                    .call(
+                            updatedRequest,
+                            GrpcCallContext.createDefault().withRetrySettings(bounded));
         }
 
         @Override

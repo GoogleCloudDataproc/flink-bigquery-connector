@@ -37,6 +37,7 @@ import com.google.cloud.flink.bigquery.common.config.CredentialsOptions;
 
 import java.io.IOException;
 import java.io.Serializable;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 
@@ -99,6 +100,19 @@ public interface BigQueryServices extends Serializable {
          * @return A BigQuery storage read session.
          */
         ReadSession createReadSession(CreateReadSessionRequest request);
+
+        /**
+         * Create a new BigQuery storage read session against an existing table, giving up once
+         * {@code deadline} has elapsed since the call started, retries included. The default keeps
+         * the client's own timeouts; implementations against a real client should bound the call.
+         *
+         * @param request the create session request object.
+         * @param deadline how long the call may take in total before it fails.
+         * @return A BigQuery storage read session.
+         */
+        default ReadSession createReadSession(CreateReadSessionRequest request, Duration deadline) {
+            return createReadSession(request);
+        }
 
         /**
          * Read rows in the context of a specific read stream.

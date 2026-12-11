@@ -19,10 +19,12 @@ package com.google.cloud.flink.bigquery.table.config;
 import org.apache.flink.annotation.PublicEvolving;
 import org.apache.flink.configuration.ConfigOption;
 import org.apache.flink.configuration.ConfigOptions;
+import org.apache.flink.configuration.MemorySize;
 import org.apache.flink.connector.base.DeliveryGuarantee;
 import org.apache.flink.table.factories.FactoryUtil;
 
 import com.google.cloud.bigquery.TimePartitioning;
+import com.google.cloud.flink.bigquery.source.config.BigQueryReadOptions;
 
 /**
  * Base options for the BigQuery connector. Needs to be public so that the {@link
@@ -236,6 +238,84 @@ public class BigQueryConnectorOptions {
 
     /** [OPTIONAL, Read Configuration] Int value indicating the parallelism of the source. */
     public static final ConfigOption<Integer> SOURCE_PARALLELISM = FactoryUtil.SOURCE_PARALLELISM;
+
+    /**
+     * [OPTIONAL, Read Configuration] Whether the source sizes itself at runtime under the adaptive
+     * batch scheduler, from BigQuery's estimate of the bytes it will scan. Unlike {@code
+     * scan.parallelism} it does not fix the parallelism at plan time, so the source stays chained
+     * with the operators that follow it. Only consulted when the vertex parallelism is undecided at
+     * plan time ({@code parallelism.default = -1}); a table that also sets {@code scan.parallelism}
+     * is never asked, so that option wins and inference is off for it.<br>
+     * Default: true. Set {@code 'scan.parallelism.infer' = 'false'} to opt out: the source then
+     * offers no opinion and the scheduler applies its default source parallelism
+     * (execution.batch.adaptive.auto-parallelism.default-source-parallelism).
+     */
+    public static final ConfigOption<Boolean> SOURCE_PARALLELISM_INFER =
+            ConfigOptions.key("scan.parallelism.infer")
+                    .booleanType()
+                    .defaultValue(true)
+                    .withDescription(
+                            "Whether the source sizes itself at runtime under the adaptive batch"
+                                    + " scheduler, from BigQuery's estimate of the bytes it will"
+                                    + " scan. Unlike scan.parallelism it does not fix the"
+                                    + " parallelism at plan time, so the source stays chained with"
+                                    + " the operators that follow it. On by default; set to false"
+                                    + " to take the scheduler's default-source-parallelism"
+                                    + " instead. Has no effect when scan.parallelism is set.");
+
+    /**
+     * [OPTIONAL, Flink Configuration] The value {@link #SOURCE_PARALLELISM_INFER} takes for a table
+     * whose DDL does not set it. Unlike the other options here this is not a table option but is
+     * read from the Flink configuration (flink-conf, {@code TableConfig}, or a SQL {@code SET}) the
+     * table is created under, so one setting turns inference off for a whole cluster, job or
+     * session without touching DDL; an explicit {@code scan.parallelism.infer} on a table still
+     * wins. Named after Flink's own {@code table.exec.hive.infer-source-parallelism}.<br>
+     * Default: true.
+     */
+    public static final ConfigOption<Boolean> TABLE_EXEC_INFER_SOURCE_PARALLELISM =
+            ConfigOptions.key("table.exec.bigquery.infer-source-parallelism")
+                    .booleanType()
+                    .defaultValue(true)
+                    .withDescription(
+                            "Flink configuration, not a table option: the default for"
+                                    + " scan.parallelism.infer when a BigQuery table's DDL does"
+                                    + " not set it. Set to false (flink-conf, TableConfig or SQL"
+                                    + " SET) to turn runtime parallelism inference off for every"
+                                    + " such table in the cluster, job or session; a table that"
+                                    + " sets scan.parallelism.infer itself is unaffected.");
+
+    /**
+     * [OPTIONAL, Read Configuration] Upper bound for the parallelism the source infers at runtime
+     * when {@code scan.parallelism.infer} is on.<br>
+     * Default: None - the scheduler's upper bound applies.
+     */
+    public static final ConfigOption<Integer> SOURCE_PARALLELISM_MAX =
+            ConfigOptions.key("scan.parallelism.max")
+                    .intType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "Upper bound for the parallelism the source infers at runtime when"
+                                    + " scan.parallelism.infer is on.");
+
+    /**
+     * [OPTIONAL, Read Configuration] Bytes of BigQuery's scan estimate each reader should take when
+     * {@code scan.parallelism.infer} is on: the inferred parallelism is the estimate divided by
+     * this, rounded up and clamped to the bound. {@code 0} divides by the scheduler's {@code
+     * avg-data-volume-per-task} instead, a 16 MiB shuffle-stage target.<br>
+     * Default: 1 GiB.
+     */
+    public static final ConfigOption<MemorySize> SOURCE_PARALLELISM_BYTES_PER_READER =
+            ConfigOptions.key("scan.parallelism.bytes-per-reader")
+                    .memoryType()
+                    .defaultValue(
+                            new MemorySize(BigQueryReadOptions.DEFAULT_INFERENCE_BYTES_PER_READER))
+                    .withDescription(
+                            "Bytes of BigQuery's scan estimate each reader should take when"
+                                    + " scan.parallelism.infer is on; the inferred parallelism is"
+                                    + " the estimate divided by this, rounded up. Default 1 GiB."
+                                    + " 0 uses the scheduler's"
+                                    + " execution.batch.adaptive.auto-parallelism.avg-data-volume-per-task"
+                                    + " instead.");
 
     /** [OPTIONAL, Sink Configuration] Boolean flag controlling table creation in the sink. */
     public static final ConfigOption<Boolean> ENABLE_TABLE_CREATION =

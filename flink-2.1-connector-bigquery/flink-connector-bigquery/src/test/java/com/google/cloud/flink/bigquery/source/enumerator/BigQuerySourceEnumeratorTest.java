@@ -32,6 +32,7 @@ import java.util.Collections;
 import java.util.List;
 
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
 
 /** Tests for {@link BigQuerySourceEnumerator}. */
 public class BigQuerySourceEnumeratorTest {
@@ -109,6 +110,67 @@ public class BigQuerySourceEnumeratorTest {
             // Reader 1 never re-requested, so it must not be assigned the returned split.
             assertThat(ctx.getSplitsAssignmentSequence()).hasSize(assignmentsBeforeRefill);
         }
+    }
+
+    /**
+     * The stream request {@link BigQuerySourceEnumerator#readOptionsForParallelism} builds for a
+     * vertex at {@code currentParallelism} whose source inferred {@code inferred} ({@code null}:
+     * inference did not run or used its bound) with {@code maxStreamCount} configured.
+     */
+    private void assertStreamRequest(
+            Integer inferred,
+            int currentParallelism,
+            int maxStreamCount,
+            int expectedMax,
+            int expectedPreferredMin) {
+        BigQueryReadOptions options =
+                BigQuerySourceEnumerator.readOptionsForParallelism(
+                        readOptions.toBuilder().setMaxStreamCount(maxStreamCount).build(),
+                        currentParallelism,
+                        inferred);
+        String inputs =
+                String.format(
+                        "inferred %s, parallelism %d, maxStreamCount %d",
+                        inferred, currentParallelism, maxStreamCount);
+        assertWithMessage(inputs).that(options.getParallelism()).isEqualTo(currentParallelism);
+        assertWithMessage(inputs).that(options.getEffectiveMaxStreamCount()).isEqualTo(expectedMax);
+        assertWithMessage(inputs)
+                .that(options.getEffectivePreferredMinStreamCount())
+                .isEqualTo(expectedPreferredMin);
+    }
+
+    @Test
+    public void streamsAreRequestedPerInferredReader() {
+        // (inferred, settled parallelism, maxStreamCount) -> (max, preferred min)
+        // inference sized six readers: 3 streams each, as both max and min
+        assertStreamRequest(6, 6, 0, 18, 18);
+        // the scheduler clamped the vertex to 8 readers: 8 x 3, not 12 x 3
+        assertStreamRequest(12, 8, 0, 24, 24);
+        // the Storage Read API creates at most 1000 streams per session
+        assertStreamRequest(400, 400, 0, 1000, 1000);
+        assertStreamRequest(Integer.MAX_VALUE, Integer.MAX_VALUE, 0, 1000, 1000);
+        // no inference, or inference that fell back to its bound: the pre-existing [3p, 100p]
+        assertStreamRequest(null, 6, 0, 600, 18);
+        // an explicit read.streams.max-count governs the session as before
+        assertStreamRequest(6, 6, 9, 9, 9);
+        assertStreamRequest(null, 6, 9, 9, 9);
+    }
+
+    @Test
+    public void anExplicitPreferredMinimumSurvivesInference() {
+        // read.streams.preferred-min-count = 1, the row-access-policy workaround: the inferred
+        // maximum stands and the minimum stays 1
+        BigQueryReadOptions one =
+                BigQuerySourceEnumerator.readOptionsForParallelism(
+                        readOptions.toBuilder().setPreferredMinStreamCount(1).build(), 6, 6);
+        assertThat(one.getEffectiveMaxStreamCount()).isEqualTo(18);
+        assertThat(one.getEffectivePreferredMinStreamCount()).isEqualTo(1);
+        // a minimum above the inferred 3 x 6 raises the maximum to it instead of failing
+        BigQueryReadOptions fifty =
+                BigQuerySourceEnumerator.readOptionsForParallelism(
+                        readOptions.toBuilder().setPreferredMinStreamCount(50).build(), 6, 6);
+        assertThat(fifty.getEffectiveMaxStreamCount()).isEqualTo(50);
+        assertThat(fifty.getEffectivePreferredMinStreamCount()).isEqualTo(50);
     }
 
     private static String host(int subtaskId) {

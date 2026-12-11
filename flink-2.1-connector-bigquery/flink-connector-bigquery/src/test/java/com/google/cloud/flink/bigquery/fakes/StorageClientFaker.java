@@ -70,6 +70,7 @@ import org.mockito.stubbing.OngoingStubbing;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.Serializable;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -80,6 +81,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
 import java.util.Random;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -154,6 +156,7 @@ public class StorageClientFaker {
 
             private boolean datasetExists;
             private String datasetRegion;
+            private boolean isView;
             private int tableExistsInvocations;
             private int createDatasetInvocations;
             private int createTableInvocations;
@@ -252,9 +255,15 @@ public class StorageClientFaker {
                 }
             }
 
+            /** Makes {@link #isView} report the table as a view (default: a table). */
+            public FakeQueryDataClient withIsView(boolean isView) {
+                this.isView = isView;
+                return this;
+            }
+
             @Override
             public Boolean isView(String project, String dataset, String table) {
-                return false;
+                return isView;
             }
 
             @Override
@@ -394,7 +403,11 @@ public class StorageClientFaker {
             private final SerializableFunction<RecordGenerationParams, List<GenericRecord>>
                     dataGenerator;
             private final Double errorPercentage;
-            private CreateReadSessionRequest lastCreateReadSessionRequest;
+            private final List<CreateReadSessionRequest> createReadSessionRequests =
+                    new CopyOnWriteArrayList<>();
+            private final List<Duration> createReadSessionDeadlines = new CopyOnWriteArrayList<>();
+            private volatile Duration createReadSessionLatency = Duration.ZERO;
+            private volatile RuntimeException createReadSessionError;
 
             public FakeBigQueryStorageReadClient(
                     ReadSession session,
@@ -412,14 +425,67 @@ public class StorageClientFaker {
                 this.errorPercentage = errorPercentage;
             }
 
+            /**
+             * Makes BigQuery "take" {@code latency} to answer a session request: a call whose
+             * deadline is shorter fails with a deadline-exceeded error, as gax's would, without
+             * actually waiting; a call without a deadline, or with a long enough one, succeeds.
+             */
+            public FakeBigQueryStorageReadClient withCreateReadSessionLatency(Duration latency) {
+                this.createReadSessionLatency = latency;
+                return this;
+            }
+
+            /** Makes every {@code createReadSession} call fail with {@code error}. */
+            public FakeBigQueryStorageReadClient withCreateReadSessionError(
+                    RuntimeException error) {
+                this.createReadSessionError = error;
+                return this;
+            }
+
             @Override
             public ReadSession createReadSession(CreateReadSessionRequest request) {
-                this.lastCreateReadSessionRequest = request;
+                this.createReadSessionRequests.add(request);
+                if (createReadSessionError != null) {
+                    throw createReadSessionError;
+                }
                 return session;
             }
 
+            @Override
+            public ReadSession createReadSession(
+                    CreateReadSessionRequest request, Duration deadline) {
+                this.createReadSessionDeadlines.add(deadline);
+                if (createReadSessionLatency.compareTo(deadline) > 0) {
+                    this.createReadSessionRequests.add(request);
+                    throw new RuntimeException(
+                            "DEADLINE_EXCEEDED: CreateReadSession did not finish within "
+                                    + deadline);
+                }
+                return createReadSession(request);
+            }
+
+            /**
+             * The deadlines passed to {@link #createReadSession(CreateReadSessionRequest,
+             * Duration)}.
+             */
+            public List<Duration> getCreateReadSessionDeadlines() {
+                return new ArrayList<>(createReadSessionDeadlines);
+            }
+
             public CreateReadSessionRequest getLastCreateReadSessionRequest() {
-                return lastCreateReadSessionRequest;
+                return createReadSessionRequests.isEmpty()
+                        ? null
+                        : createReadSessionRequests.get(createReadSessionRequests.size() - 1);
+            }
+
+            /** Every session request this client received, oldest first. */
+            public List<CreateReadSessionRequest> getCreateReadSessionRequests() {
+                return new ArrayList<>(createReadSessionRequests);
+            }
+
+            public void clearCreateReadSessionRequests() {
+                createReadSessionRequests.clear();
+                createReadSessionDeadlines.clear();
             }
 
             @Override
@@ -626,6 +692,14 @@ public class StorageClientFaker {
 
     public static ReadSession fakeReadSession(
             Integer expectedRowCount, Integer expectedReadStreamCount, String avroSchemaString) {
+        return fakeReadSession(expectedRowCount, expectedReadStreamCount, avroSchemaString, 0L);
+    }
+
+    public static ReadSession fakeReadSession(
+            Integer expectedRowCount,
+            Integer expectedReadStreamCount,
+            String avroSchemaString,
+            long estimatedTotalBytesScanned) {
         // setup the response for read session request
         List<ReadStream> readStreams =
                 IntStream.range(0, expectedReadStreamCount)
@@ -634,6 +708,7 @@ public class StorageClientFaker {
         return ReadSession.newBuilder()
                 .addAllStreams(readStreams)
                 .setEstimatedRowCount(expectedRowCount)
+                .setEstimatedTotalBytesScanned(estimatedTotalBytesScanned)
                 .setDataFormat(DataFormat.AVRO)
                 .setAvroSchema(AvroSchema.newBuilder().setSchema(avroSchemaString))
                 .build();
@@ -779,6 +854,24 @@ public class StorageClientFaker {
             SerializableFunction<RecordGenerationParams, List<GenericRecord>> dataGenerator,
             Double errorPercentage,
             Integer readLimit) {
+        return createReadOptions(
+                expectedRowCount,
+                expectedReadStreamCount,
+                avroSchemaString,
+                dataGenerator,
+                errorPercentage,
+                readLimit,
+                0L);
+    }
+
+    public static BigQueryReadOptions createReadOptions(
+            Integer expectedRowCount,
+            Integer expectedReadStreamCount,
+            String avroSchemaString,
+            SerializableFunction<RecordGenerationParams, List<GenericRecord>> dataGenerator,
+            Double errorPercentage,
+            Integer readLimit,
+            long estimatedTotalBytesScanned) {
         return BigQueryReadOptions.builder()
                 .setSnapshotTimestampInMillis(Instant.now().toEpochMilli())
                 .setLimit(readLimit)
@@ -796,7 +889,8 @@ public class StorageClientFaker {
                                                             StorageClientFaker.fakeReadSession(
                                                                     expectedRowCount,
                                                                     expectedReadStreamCount,
-                                                                    avroSchemaString),
+                                                                    avroSchemaString,
+                                                                    estimatedTotalBytesScanned),
                                                             dataGenerator,
                                                             errorPercentage),
                                                     null);
