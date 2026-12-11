@@ -29,7 +29,10 @@ import com.google.protobuf.Timestamp;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.annotation.Nullable;
+
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -66,6 +69,85 @@ public class SplitDiscoverer {
             Optional<Long> snapshotTimeInMillis,
             Integer maxStreamCount,
             Integer preferredMinStreamCount) {
+        ReadSession session =
+                createReadSession(
+                        connectionOptions,
+                        format,
+                        columnNames,
+                        rowRestriction,
+                        snapshotTimeInMillis,
+                        maxStreamCount,
+                        preferredMinStreamCount);
+        // get all the stream names added to the initialized state
+        return session.getStreamsList().stream()
+                .map(stream -> stream.getName())
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * Creates the BigQuery Storage Read session the arguments describe and returns it whole, with
+     * BigQuery's stream list and its estimates of the rows and bytes the session will scan. Used by
+     * {@link #discoverSplits} for the streams. Looks up whether the table is a view and
+     * materializes a view first.
+     *
+     * @param connectionOptions The BigQuery connection options
+     * @param format The format of the data returned by BigQuery
+     * @param columnNames The names of the columns expected in the result set
+     * @param rowRestriction The row restriction applied for the read session
+     * @param snapshotTimeInMillis The storage snapshot time in millis since epoch, if null is
+     *     considered as now.
+     * @param maxStreamCount The max stream count required, -1 let BigQuery decide the stream count.
+     * @param preferredMinStreamCount The preferred minimum stream count, BigQuery will make a best
+     *     effort to provide at least this many streams.
+     * @return The created read session.
+     */
+    public static ReadSession createReadSession(
+            BigQueryConnectOptions connectionOptions,
+            DataFormat format,
+            List<String> columnNames,
+            String rowRestriction,
+            Optional<Long> snapshotTimeInMillis,
+            Integer maxStreamCount,
+            Integer preferredMinStreamCount) {
+        boolean isView =
+                BigQueryServicesFactory.instance(connectionOptions)
+                        .queryClient()
+                        .isView(
+                                connectionOptions.getProjectId(),
+                                connectionOptions.getDataset(),
+                                connectionOptions.getTable());
+        return createReadSession(
+                connectionOptions,
+                format,
+                columnNames,
+                rowRestriction,
+                snapshotTimeInMillis,
+                maxStreamCount,
+                preferredMinStreamCount,
+                isView,
+                null);
+    }
+
+    /**
+     * Same as {@link #createReadSession(BigQueryConnectOptions, DataFormat, List, String, Optional,
+     * Integer, Integer)}, for a caller that already knows whether the table is a view, with an
+     * optional deadline on the session creation RPC. Used by runtime parallelism inference, which
+     * only wants the estimates of a table.
+     *
+     * @param isView Whether the table is a view; a view is materialized first.
+     * @param deadline How long the {@code CreateReadSession} call may take, retries included,
+     *     before it fails; {@code null} keeps the storage client's own timeouts.
+     */
+    public static ReadSession createReadSession(
+            BigQueryConnectOptions connectionOptions,
+            DataFormat format,
+            List<String> columnNames,
+            String rowRestriction,
+            Optional<Long> snapshotTimeInMillis,
+            Integer maxStreamCount,
+            Integer preferredMinStreamCount,
+            boolean isView,
+            @Nullable Duration deadline) {
         try (BigQueryServices.StorageReadClient client =
                 BigQueryServicesFactory.instance(connectionOptions).storageRead()) {
             String parent = String.format("projects/%s", connectionOptions.getProjectId());
@@ -79,7 +161,6 @@ public class SplitDiscoverer {
 
             String finalRowRestriction = rowRestriction;
             String srcTable;
-            boolean isView = queryClient.isView(project, dataset, table);
             if (isView) {
                 if (!connectionOptions.getViewsEnabled()) {
                     throw new IllegalStateException(
@@ -164,7 +245,11 @@ public class SplitDiscoverer {
             }
 
             // request the session
-            ReadSession session = client.createReadSession(builder.build());
+            CreateReadSessionRequest request = builder.build();
+            ReadSession session =
+                    deadline == null
+                            ? client.createReadSession(request)
+                            : client.createReadSession(request, deadline);
             LOG.info(
                     "BigQuery Storage Read session, name: {},"
                             + " estimated row count {}, estimated scanned bytes {},"
@@ -182,10 +267,7 @@ public class SplitDiscoverer {
                     snapshotTimeInMillis,
                     maxStreamCount,
                     preferredMinStreamCount);
-            // get all the stream names added to the initialized state
-            return session.getStreamsList().stream()
-                    .map(stream -> stream.getName())
-                    .collect(Collectors.toList());
+            return session;
         } catch (IOException ex) {
             throw new BigQueryConnectorException(
                     "Problems creating the BigQuery Storage Read session.", ex);

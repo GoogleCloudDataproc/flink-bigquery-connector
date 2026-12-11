@@ -40,9 +40,24 @@ import java.util.Optional;
 @PublicEvolving
 public abstract class BigQueryReadOptions implements Serializable {
 
-    private static final int PREFERRED_MIN_STREAM_COUNT_MULTIPLIER = 3;
+    /**
+     * Streams requested per reader: the preferred minimum of the default {@code [3p, 100p]} stream
+     * request, and the exact count when runtime parallelism inference sized the readers.
+     */
+    public static final int PREFERRED_MIN_STREAM_COUNT_MULTIPLIER = 3;
+
     private static final int MAX_STREAM_COUNT_MULTIPLIER = 100;
     public static final int AVRO_PROJECTED_BATCH_SIZE_WARNING_THRESHOLD = 10000;
+
+    /** The most streams the Storage Read API creates for one session, whatever is requested. */
+    public static final int MAX_STREAMS_PER_SESSION = 1000;
+
+    /**
+     * Default for {@link #getInferenceBytesPerReader()}: 1 GiB, tens of seconds of one Storage Read
+     * stream. The scheduler's {@code avg-data-volume-per-task} (16 MiB) is a shuffle-stage target
+     * that would push inference to the bound for any table larger than {@code bound x 16 MiB}.
+     */
+    public static final long DEFAULT_INFERENCE_BYTES_PER_READER = 1L << 30;
 
     public abstract List<String> getColumnNames();
 
@@ -80,6 +95,33 @@ public abstract class BigQueryReadOptions implements Serializable {
     }
 
     public abstract Integer getParallelism();
+
+    /**
+     * Whether the source sizes itself at runtime under the adaptive batch scheduler (see {@code
+     * DynamicParallelismInference}): BigQuery's estimate of the bytes the read will scan over
+     * {@link #getInferenceBytesPerReader()}, clamped to the bound. On by default; when off the
+     * source offers no opinion ({@code PARALLELISM_DEFAULT}) and the scheduler applies its default
+     * source parallelism, exactly as for a source without inference. Only the Flink 2.1 source
+     * consults this; the Flink 1.17 source has no runtime inference and ignores it.
+     */
+    public abstract Boolean getInferParallelism();
+
+    /**
+     * Upper bound for the parallelism the source infers at runtime, when {@link
+     * #getInferParallelism()} is on. Unlike a fixed source parallelism it does not pin the
+     * parallelism at plan time, so the source stays chainable with the operators that follow it.
+     * {@code null} leaves the scheduler's own upper bound in place.
+     */
+    @Nullable
+    public abstract Integer getMaxInferredParallelism();
+
+    /**
+     * Bytes of BigQuery's scan estimate each reader should take when {@link #getInferParallelism()}
+     * is on; the inferred parallelism is the estimate divided by this, rounded up. Defaults to
+     * {@link #DEFAULT_INFERENCE_BYTES_PER_READER}; {@code 0} uses the scheduler's data volume per
+     * task ({@code execution.batch.adaptive.auto-parallelism.avg-data-volume-per-task}) instead.
+     */
+    public abstract Long getInferenceBytesPerReader();
 
     public abstract BigQueryConnectOptions getBigQueryConnectOptions();
 
@@ -133,6 +175,9 @@ public abstract class BigQueryReadOptions implements Serializable {
                 getMaxStreamCount(),
                 getPreferredMinStreamCount(),
                 getParallelism(),
+                getInferParallelism(),
+                getMaxInferredParallelism(),
+                getInferenceBytesPerReader(),
                 getBigQueryConnectOptions());
     }
 
@@ -159,6 +204,11 @@ public abstract class BigQueryReadOptions implements Serializable {
                 && Objects.equals(
                         this.getPreferredMinStreamCount(), other.getPreferredMinStreamCount())
                 && Objects.equals(this.getParallelism(), other.getParallelism())
+                && Objects.equals(this.getInferParallelism(), other.getInferParallelism())
+                && Objects.equals(
+                        this.getMaxInferredParallelism(), other.getMaxInferredParallelism())
+                && Objects.equals(
+                        this.getInferenceBytesPerReader(), other.getInferenceBytesPerReader())
                 && Objects.equals(
                         this.getBigQueryConnectOptions(), other.getBigQueryConnectOptions());
     }
@@ -184,6 +234,8 @@ public abstract class BigQueryReadOptions implements Serializable {
                 .setAvroProjectedBatchSize(0)
                 .setAvroDecodePaths(Arrays.asList())
                 .setParallelism(0)
+                .setInferParallelism(true)
+                .setInferenceBytesPerReader(DEFAULT_INFERENCE_BYTES_PER_READER)
                 .setSnapshotTimestampInMillis(null);
     }
 
@@ -293,6 +345,34 @@ public abstract class BigQueryReadOptions implements Serializable {
         public abstract Builder setParallelism(Integer parallelism);
 
         /**
+         * Turns runtime parallelism inference under the adaptive batch scheduler on or off. On by
+         * default; {@code false} leaves the source at the scheduler's default source parallelism.
+         *
+         * @param inferParallelism Whether the source sizes itself from BigQuery's estimate.
+         * @return This {@link Builder} instance.
+         */
+        public abstract Builder setInferParallelism(Boolean inferParallelism);
+
+        /**
+         * Sets the upper bound for the parallelism the source infers at runtime, when inference is
+         * on. Leave unset to keep the scheduler's own upper bound.
+         *
+         * @param maxInferredParallelism The inferred-parallelism ceiling, or null.
+         * @return This {@link Builder} instance.
+         */
+        public abstract Builder setMaxInferredParallelism(@Nullable Integer maxInferredParallelism);
+
+        /**
+         * Sets how many bytes of BigQuery's scan estimate each reader should take when inference is
+         * on. Defaults to {@link #DEFAULT_INFERENCE_BYTES_PER_READER} (1 GiB); {@code 0} uses the
+         * scheduler's {@code avg-data-volume-per-task}.
+         *
+         * @param inferenceBytesPerReader Bytes per reader, or 0 for the scheduler's value.
+         * @return This {@link Builder} instance.
+         */
+        public abstract Builder setInferenceBytesPerReader(Long inferenceBytesPerReader);
+
+        /**
          * Sets the {@link BigQueryConnectOptions} instance.
          *
          * @param connect The {@link BigQueryConnectOptions} instance.
@@ -335,6 +415,13 @@ public abstract class BigQueryReadOptions implements Serializable {
                             + " streams (%s).",
                     readOptions.getPreferredMinStreamCount(),
                     readOptions.getMaxStreamCount());
+            Preconditions.checkState(
+                    readOptions.getMaxInferredParallelism() == null
+                            || readOptions.getMaxInferredParallelism() > 0,
+                    "The max inferred parallelism should be positive when set.");
+            Preconditions.checkState(
+                    readOptions.getInferenceBytesPerReader() >= 0,
+                    "The inference bytes per reader should be zero or positive.");
             Preconditions.checkState(
                     !readOptions
                             .getSnapshotTimestampInMillis()

@@ -80,6 +80,9 @@ public class BigQueryDynamicTableFactory
         additionalOptions.add(BigQueryConnectorOptions.DELIVERY_GUARANTEE);
         additionalOptions.add(BigQueryConnectorOptions.SINK_PARALLELISM);
         additionalOptions.add(BigQueryConnectorOptions.SOURCE_PARALLELISM);
+        additionalOptions.add(BigQueryConnectorOptions.SOURCE_PARALLELISM_INFER);
+        additionalOptions.add(BigQueryConnectorOptions.SOURCE_PARALLELISM_MAX);
+        additionalOptions.add(BigQueryConnectorOptions.SOURCE_PARALLELISM_BYTES_PER_READER);
         additionalOptions.add(BigQueryConnectorOptions.ENABLE_TABLE_CREATION);
         additionalOptions.add(BigQueryConnectorOptions.PARTITION_FIELD);
         additionalOptions.add(BigQueryConnectorOptions.PARTITION_TYPE);
@@ -125,6 +128,9 @@ public class BigQueryDynamicTableFactory
         forwardOptions.add(BigQueryConnectorOptions.DELIVERY_GUARANTEE);
         forwardOptions.add(BigQueryConnectorOptions.SINK_PARALLELISM);
         forwardOptions.add(BigQueryConnectorOptions.SOURCE_PARALLELISM);
+        forwardOptions.add(BigQueryConnectorOptions.SOURCE_PARALLELISM_INFER);
+        forwardOptions.add(BigQueryConnectorOptions.SOURCE_PARALLELISM_MAX);
+        forwardOptions.add(BigQueryConnectorOptions.SOURCE_PARALLELISM_BYTES_PER_READER);
         forwardOptions.add(BigQueryConnectorOptions.ENABLE_TABLE_CREATION);
         forwardOptions.add(BigQueryConnectorOptions.PARTITION_FIELD);
         forwardOptions.add(BigQueryConnectorOptions.PARTITION_TYPE);
@@ -155,6 +161,9 @@ public class BigQueryDynamicTableFactory
         final FactoryUtil.TableFactoryHelper helper =
                 FactoryUtil.createTableFactoryHelper(this, context);
 
+        // context.getConfiguration() is the TableConfig, which falls back to the environment's
+        // configuration (flink-conf), so cluster-wide defaults such as
+        // table.exec.bigquery.infer-source-parallelism are read from there.
         BigQueryTableConfigurationProvider configProvider =
                 new BigQueryTableConfigurationProvider(
                         helper.getOptions(), context.getConfiguration());

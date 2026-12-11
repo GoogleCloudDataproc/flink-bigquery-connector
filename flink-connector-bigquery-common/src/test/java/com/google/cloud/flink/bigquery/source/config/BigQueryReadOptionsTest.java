@@ -17,11 +17,14 @@
 package com.google.cloud.flink.bigquery.source.config;
 
 import com.google.cloud.flink.bigquery.common.config.BigQueryConnectOptions;
+import com.google.cloud.flink.bigquery.common.config.CredentialsOptions;
 import org.junit.Test;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.UnaryOperator;
 
 import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.assertThrows;
@@ -175,5 +178,65 @@ public class BigQueryReadOptionsTest {
                                 .setDataset("dataset")
                                 .setTable("table")
                                 .build());
+    }
+
+    // Runtime parallelism inference options.
+
+    private static BigQueryReadOptions.Builder baseBuilder() throws IOException {
+        return BigQueryReadOptions.builder()
+                .setBigQueryConnectOptions(
+                        BigQueryConnectOptions.builder()
+                                .setProjectId("project")
+                                .setDataset("dataset")
+                                .setTable("table")
+                                .setCredentialsOptions(CredentialsOptions.builder().build())
+                                .build());
+    }
+
+    /** Options differing only in what {@code change} sets must be unequal and hash differently. */
+    private static void assertDiscriminates(UnaryOperator<BigQueryReadOptions.Builder> change)
+            throws IOException {
+        BigQueryReadOptions base = baseBuilder().build();
+        BigQueryReadOptions changed = change.apply(baseBuilder()).build();
+        assertThat(baseBuilder().build()).isEqualTo(base);
+        assertThat(changed).isNotEqualTo(base);
+        assertThat(changed.hashCode()).isNotEqualTo(base.hashCode());
+    }
+
+    @Test
+    public void testInferParallelismIsOnByDefault() throws IOException {
+        assertThat(baseBuilder().build().getInferParallelism()).isTrue();
+    }
+
+    @Test
+    public void testEqualsAndHashCodeDiscriminateTheInferenceOptions() throws IOException {
+        // the planner relies on equals to tell sources apart
+        assertDiscriminates(builder -> builder.setInferParallelism(false));
+        assertDiscriminates(builder -> builder.setMaxInferredParallelism(6));
+        assertDiscriminates(builder -> builder.setInferenceBytesPerReader(2L << 30));
+    }
+
+    private static void assertRejects(
+            UnaryOperator<BigQueryReadOptions.Builder> change, String message) throws IOException {
+        BigQueryReadOptions.Builder builder = change.apply(baseBuilder());
+        IllegalStateException ex = assertThrows(IllegalStateException.class, builder::build);
+        assertThat(ex).hasMessageThat().isEqualTo(message);
+    }
+
+    @Test
+    public void testBuilderRejectsInvalidInferenceOptions() throws IOException {
+        String positive = "The max inferred parallelism should be positive when set.";
+        assertRejects(builder -> builder.setMaxInferredParallelism(0), positive);
+        assertRejects(builder -> builder.setMaxInferredParallelism(-1), positive);
+        assertRejects(
+                builder -> builder.setInferenceBytesPerReader(-1L),
+                "The inference bytes per reader should be zero or positive.");
+        // 0 is the documented "use the scheduler's value"
+        assertThat(
+                        baseBuilder()
+                                .setInferenceBytesPerReader(0L)
+                                .build()
+                                .getInferenceBytesPerReader())
+                .isEqualTo(0L);
     }
 }

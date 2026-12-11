@@ -17,8 +17,11 @@
 package com.google.cloud.flink.bigquery.source;
 
 import org.apache.flink.annotation.PublicEvolving;
+import org.apache.flink.annotation.VisibleForTesting;
+import org.apache.flink.api.common.ExecutionConfig;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.connector.source.Boundedness;
+import org.apache.flink.api.connector.source.DynamicParallelismInference;
 import org.apache.flink.api.connector.source.Source;
 import org.apache.flink.api.connector.source.SourceReader;
 import org.apache.flink.api.connector.source.SourceReaderContext;
@@ -32,9 +35,12 @@ import org.apache.flink.streaming.api.lineage.LineageVertexProvider;
 
 import com.google.api.services.bigquery.model.TableSchema;
 import com.google.auto.value.AutoValue;
+import com.google.cloud.bigquery.storage.v1.DataFormat;
+import com.google.cloud.bigquery.storage.v1.ReadSession;
 import com.google.cloud.flink.bigquery.common.config.BigQueryConnectOptions;
 import com.google.cloud.flink.bigquery.common.utils.SchemaTransform;
 import com.google.cloud.flink.bigquery.lineage.BigQueryLineageUtil;
+import com.google.cloud.flink.bigquery.services.BigQueryServices;
 import com.google.cloud.flink.bigquery.services.BigQueryServicesFactory;
 import com.google.cloud.flink.bigquery.source.config.BigQueryReadOptions;
 import com.google.cloud.flink.bigquery.source.emitter.BigQueryRecordEmitter;
@@ -47,11 +53,14 @@ import com.google.cloud.flink.bigquery.source.reader.deserializer.AvroDeserializ
 import com.google.cloud.flink.bigquery.source.reader.deserializer.BigQueryDeserializationSchema;
 import com.google.cloud.flink.bigquery.source.split.BigQuerySourceSplit;
 import com.google.cloud.flink.bigquery.source.split.BigQuerySourceSplitSerializer;
+import com.google.cloud.flink.bigquery.source.split.SplitDiscoverer;
 import com.google.cloud.flink.bigquery.source.split.reader.BigQuerySourceSplitReader;
 import org.apache.avro.generic.GenericRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
+import java.util.Optional;
 import java.util.function.Supplier;
 
 /**
@@ -83,8 +92,29 @@ import java.util.function.Supplier;
 public abstract class BigQuerySource<OUT>
         implements Source<OUT, BigQuerySourceSplit, BigQuerySourceEnumState>,
                 ResultTypeQueryable<OUT>,
-                LineageVertexProvider {
+                LineageVertexProvider,
+                DynamicParallelismInference {
     private static final Logger LOG = LoggerFactory.getLogger(BigQuerySource.class);
+
+    /** Streams requested by the estimation-only read session. */
+    static final int ESTIMATION_STREAM_COUNT = 1;
+
+    /**
+     * Deadline of the estimation session RPC, retries included. The scheduler waits for every
+     * source's answer before it deploys any, and the storage client would otherwise allow two
+     * hours. The view lookup that precedes it keeps the BigQuery client's default retry budget.
+     */
+    static final Duration INFERENCE_DEADLINE = Duration.ofSeconds(60);
+
+    /**
+     * The parallelism {@link #inferParallelism} derived from BigQuery's estimate, or {@code null}
+     * when inference did not run or used the bound. {@link #createEnumerator} reads it to request 3
+     * streams per reader, which is only an optimization. This relies on Flink 2.1's {@code
+     * SourceCoordinator} calling both on one source instance, which is not a documented contract.
+     * If that changes, this is {@code null} and the stream request is the same as without
+     * inference: nothing breaks, only the optimization is lost.
+     */
+    private transient volatile Integer inferredParallelism;
 
     public abstract BigQueryDeserializationSchema<GenericRecord, OUT> getDeserializationSchema();
 
@@ -108,6 +138,155 @@ public abstract class BigQuerySource<OUT>
     public LineageVertex getLineageVertex() {
         return BigQueryLineageUtil.sourceVertexOf(
                 getReadOptions().getBigQueryConnectOptions(), getBoundedness());
+    }
+
+    /**
+     * Answers the adaptive batch scheduler's request for this source's parallelism (FLIP-379). The
+     * scheduler only asks a source whose parallelism is undecided at plan time, so unlike {@code
+     * scan.parallelism} the source stays chained with the operators after it.
+     *
+     * <ul>
+     *   <li>Inference off ({@link BigQueryReadOptions#getInferParallelism()}): {@link
+     *       ExecutionConfig#PARALLELISM_DEFAULT}, as for a source without inference.
+     *   <li>Inference on: BigQuery's estimate of the bytes the read will scan, divided by {@link
+     *       BigQueryReadOptions#getInferenceBytesPerReader()}, rounded up and clamped to {@code [1,
+     *       bound]}. The bound is the scheduler's, capped by {@link
+     *       BigQueryReadOptions#getMaxInferredParallelism()}, an explicit {@code maxStreamCount}
+     *       and BigQuery's 1000 streams per session.
+     *   <li>A session without streams infers 1. A view, a missing estimate, a failure or a passed
+     *       {@link #INFERENCE_DEADLINE} gets the bound.
+     * </ul>
+     *
+     * <p>The scheduler uses a positive answer as the parallelism of a standalone source vertex, as
+     * the minimum of a vertex with inputs, and as one operand of the max over co-located sources.
+     * When the estimate, not the bound, decided the answer, the enumerator requests {@link
+     * BigQueryReadOptions#PREFERRED_MIN_STREAM_COUNT_MULTIPLIER 3} streams per reader.
+     */
+    @Override
+    public int inferParallelism(Context context) {
+        BigQueryReadOptions readOptions = getReadOptions();
+        if (!Boolean.TRUE.equals(readOptions.getInferParallelism())) {
+            // Off: no opinion, as for a source without inference.
+            return ExecutionConfig.PARALLELISM_DEFAULT;
+        }
+        // A repeated call that falls back must not leave an earlier estimate behind.
+        this.inferredParallelism = null;
+        int bound = inferenceBound(readOptions, context.getParallelismInferenceUpperBound());
+        int parallelism = estimateParallelism(readOptions, context.getDataVolumePerTask(), bound);
+        if (parallelism < bound) {
+            // The estimate, not the bound, decided: the enumerator sizes its stream request by it.
+            this.inferredParallelism = parallelism;
+        }
+        return parallelism;
+    }
+
+    /** The inferred parallelism, or empty when inference did not run or used the bound. */
+    @VisibleForTesting
+    Optional<Integer> lastInferredParallelism() {
+        return Optional.ofNullable(inferredParallelism);
+    }
+
+    /** The parallelism BigQuery's estimate gives the read, or {@code bound} without one. */
+    private static int estimateParallelism(
+            BigQueryReadOptions readOptions, long dataVolumePerTask, int bound) {
+        BigQueryConnectOptions connectOptions = readOptions.getBigQueryConnectOptions();
+        try {
+            BigQueryServices.QueryDataClient queryClient =
+                    BigQueryServicesFactory.instance(connectOptions).queryClient();
+            if (queryClient.isView(
+                    connectOptions.getProjectId(),
+                    connectOptions.getDataset(),
+                    connectOptions.getTable())) {
+                // Estimating a view would materialize it; the enumerator does that once.
+                LOG.info(
+                        "Source {} is a view; inferred parallelism {} (upper bound).",
+                        connectOptions.getTable(),
+                        bound);
+                return bound;
+            }
+            // Only the estimate is wanted, so request a single stream: a wider throwaway session
+            // would hold unused streams until it expires and count against Storage Read API quotas.
+            // The table is not a view (checked above), so the lookup is not repeated.
+            ReadSession session =
+                    SplitDiscoverer.createReadSession(
+                            connectOptions,
+                            DataFormat.AVRO,
+                            readOptions.getColumnNames(),
+                            readOptions.getRowRestriction(),
+                            readOptions.getSnapshotTimestampInMillis(),
+                            ESTIMATION_STREAM_COUNT,
+                            null,
+                            false,
+                            INFERENCE_DEADLINE);
+            if (session.getStreamsCount() == 0) {
+                // No streams: the table is empty or the row restriction pruned every partition.
+                // Unlike a zero byte estimate, which can also mean "unknown", this is unambiguous.
+                LOG.info(
+                        "Source {} has nothing to read (BigQuery created no streams); inferred"
+                                + " parallelism 1.",
+                        connectOptions.getTable());
+                return 1;
+            }
+            // The scheduler's data volume per task is a shuffle-stage target (16 MiB by default),
+            // far too small for a Storage Read stream, hence the connector's own default.
+            long bytesPerReader =
+                    readOptions.getInferenceBytesPerReader() > 0
+                            ? readOptions.getInferenceBytesPerReader()
+                            : dataVolumePerTask;
+            int parallelism =
+                    inferredParallelism(
+                            session.getEstimatedTotalBytesScanned(), bytesPerReader, bound);
+            LOG.info(
+                    "Source {} inferred parallelism {}: estimated {} bytes over {} bytes per"
+                            + " reader, upper bound {}.",
+                    connectOptions.getTable(),
+                    parallelism,
+                    session.getEstimatedTotalBytesScanned(),
+                    bytesPerReader,
+                    bound);
+            return parallelism;
+        } catch (RuntimeException ex) {
+            LOG.warn(
+                    "Could not estimate source {}; inferred parallelism {} (upper bound).",
+                    connectOptions.getTable(),
+                    bound,
+                    ex);
+            return bound;
+        }
+    }
+
+    /**
+     * The scheduler's upper bound, capped by the source's own ceiling when one is configured and by
+     * an explicit maximum stream count ({@code read.streams.max-count}): one Storage Read stream
+     * feeds one subtask, so readers beyond the stream cap, or beyond the {@link
+     * BigQueryReadOptions#MAX_STREAMS_PER_SESSION 1000} streams a session can have, would only
+     * idle.
+     */
+    static int inferenceBound(BigQueryReadOptions readOptions, int schedulerUpperBound) {
+        int bound = Math.min(schedulerUpperBound, BigQueryReadOptions.MAX_STREAMS_PER_SESSION);
+        Integer cap = readOptions.getMaxInferredParallelism();
+        if (cap != null) {
+            bound = Math.min(bound, cap);
+        }
+        Integer maxStreams = readOptions.getMaxStreamCount();
+        if (maxStreams != null && maxStreams > 0) {
+            bound = Math.min(bound, maxStreams);
+        }
+        return Math.max(1, bound);
+    }
+
+    /**
+     * Estimated bytes over bytes per reader, rounded up and clamped to {@code [1, bound]}; the
+     * bound when there is no estimate. A zero estimate does not prove an empty table (BigLake
+     * tables and stale metadata report it too), so the caller checks the stream count first.
+     */
+    static int inferredParallelism(long estimatedBytes, long bytesPerReader, int bound) {
+        if (estimatedBytes <= 0 || bytesPerReader <= 0) {
+            return bound;
+        }
+        long readers =
+                estimatedBytes / bytesPerReader + (estimatedBytes % bytesPerReader == 0 ? 0 : 1);
+        return (int) Math.max(1, Math.min(bound, readers));
     }
 
     @Override
@@ -148,7 +327,8 @@ public abstract class BigQuerySource<OUT>
                 getBoundedness(),
                 enumContext,
                 getReadOptions(),
-                BigQuerySourceEnumState.initialState());
+                BigQuerySourceEnumState.initialState(),
+                inferredParallelism);
     }
 
     @Override
@@ -158,7 +338,7 @@ public abstract class BigQuerySource<OUT>
             throws Exception {
         LOG.debug("Restoring enumerator with state {}", checkpoint);
         return new BigQuerySourceEnumerator(
-                getBoundedness(), enumContext, getReadOptions(), checkpoint);
+                getBoundedness(), enumContext, getReadOptions(), checkpoint, inferredParallelism);
     }
 
     /**
