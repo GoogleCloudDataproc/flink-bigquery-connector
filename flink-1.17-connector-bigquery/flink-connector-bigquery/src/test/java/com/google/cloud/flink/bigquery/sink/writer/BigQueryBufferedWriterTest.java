@@ -44,12 +44,14 @@ import com.google.cloud.flink.bigquery.sink.serializer.BigQuerySchemaProvider;
 import com.google.cloud.flink.bigquery.sink.serializer.FakeBigQuerySerializer;
 import com.google.cloud.flink.bigquery.sink.serializer.TestBigQuerySchemas;
 import com.google.cloud.flink.bigquery.sink.serializer.TestSchemaProvider;
+import com.google.cloud.flink.bigquery.sink.throttle.BigQueryWriterThrottler;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.Int64Value;
 import com.google.rpc.Status;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
@@ -854,6 +856,38 @@ public class BigQueryBufferedWriterTest {
         assertEquals(1, bufferedWriter.numberOfRecordsSeenByWriterSinceCheckpoint.getCount());
         assertEquals(3, bufferedWriter.numberOfRecordsWrittenToBigQuery.getCount());
         assertEquals(0, bufferedWriter.numberOfRecordsBufferedByBigQuerySinceCheckpoint.getCount());
+    }
+
+    @Test
+    public void testRestoredWriterSkipsThrottleAndTableCheck() {
+        try (MockedConstruction<BigQueryWriterThrottler> throttlers =
+                Mockito.mockConstruction(BigQueryWriterThrottler.class)) {
+            BigQueryBufferedWriter<Object> writer =
+                    createBufferedWriter(
+                            "restored_stream",
+                            100L,
+                            210L,
+                            200L,
+                            100L,
+                            new FakeBigQuerySerializer(ByteString.copyFromUtf8("foobar")),
+                            new ApiFuture[] {
+                                ApiFutures.immediateFuture(
+                                        AppendRowsResponse.newBuilder()
+                                                .setAppendResult(
+                                                        AppendResult.newBuilder()
+                                                                .setOffset(Int64Value.of(100))
+                                                                .build())
+                                                .build())
+                            },
+                            null,
+                            null);
+            writer.write(new Object(), null);
+            writer.flush(false);
+            assertEquals(201, writer.totalRecordsWritten);
+            assertEquals(0, getTestQueryClient().getTableExistsInvocatioks());
+            assertEquals(1, throttlers.constructed().size());
+            Mockito.verify(throttlers.constructed().get(0), Mockito.never()).throttle();
+        }
     }
 
     @Test
