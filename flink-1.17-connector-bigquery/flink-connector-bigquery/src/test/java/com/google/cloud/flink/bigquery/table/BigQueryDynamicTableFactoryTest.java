@@ -703,6 +703,26 @@ public class BigQueryDynamicTableFactoryTest {
     }
 
     @Test
+    public void testApplyLimitAboveIntegerRangeDoesNotTruncateInput() throws IOException {
+        BigQueryDynamicTableSource source =
+                new BigQueryDynamicTableSource(
+                        getConnectorOptions(), SCHEMA.toPhysicalRowDataType());
+        for (long limit :
+                new long[] {
+                    (long) Integer.MAX_VALUE + 1, 1L << 32, (1L << 32) + 10, Long.MAX_VALUE
+                }) {
+            source.applyLimit(limit);
+            assertThat(source.getReadOptions().getLimit()).isEqualTo(Optional.empty());
+        }
+        source.applyLimit(Integer.MAX_VALUE);
+        assertThat(source.getReadOptions().getLimit()).isEqualTo(Optional.of(Integer.MAX_VALUE));
+        source.applyLimit(0);
+        assertThat(source.getReadOptions().getLimit()).isEqualTo(Optional.of(0));
+        source.applyLimit(-1);
+        assertThat(source.getReadOptions().getLimit()).isEqualTo(Optional.of(0));
+    }
+
+    @Test
     public void testApplyLimitActuallyAppliesLimit() throws IOException {
         // Create a source without a limit
         BigQueryReadOptions readOptionsWithoutLimit = getConnectorOptions();
