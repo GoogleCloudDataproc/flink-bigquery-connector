@@ -275,6 +275,8 @@ public class BigQueryDynamicTableSourceIntegrationTestCase {
                 "id = 0"
                         + " AND NOT optString IS NULL"
                         + " AND optString LIKE 's%'"
+                        + " AND optString LIKE '%0'"
+                        + " AND optString LIKE '%s0%'"
                         + " AND optDouble > -1"
                         + " AND optDouble <= 1.0 "
                         + " AND ts BETWEEN '"
@@ -301,6 +303,13 @@ public class BigQueryDynamicTableSourceIntegrationTestCase {
         List<String> expected = Stream.of("+I[0, 0.0, s0]").sorted().collect(Collectors.toList());
 
         Assertions.assertThat(result).isEqualTo(expected);
+        Assertions.assertThat(
+                        storageReadClient
+                                .getLastCreateReadSessionRequest()
+                                .getReadSession()
+                                .getReadOptions()
+                                .getRowRestriction())
+                .contains("LIKE '%0'", "LIKE '%s0%'");
     }
 
     private static TableDescriptor createTestDDl(Map<String, String> extraOptions)

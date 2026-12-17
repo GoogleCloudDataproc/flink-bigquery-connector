@@ -38,7 +38,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -51,7 +50,8 @@ public class BigQueryRestriction {
 
     private BigQueryRestriction() {}
 
-    private static final Pattern STARTS_WITH_PATTERN = Pattern.compile("([^%]+)%");
+    // A non-empty literal with a single '%' at either end or both. Leave '_' to Flink.
+    private static final Pattern SIMPLE_LIKE_PATTERN = Pattern.compile("[^%_]+%|%[^%_]+%?");
 
     private static final DateTimeFormatter LOCAL_DATE_TIME_FORMATTER =
             DateTimeFormatterPatterns.DATETIME_OUTPUT_FORMATTER;
@@ -76,7 +76,7 @@ public class BigQueryRestriction {
         AND,
         OR,
         NOT,
-        STARTS_WITH
+        LIKE
     }
 
     private static final Map<FunctionDefinition, Operation> FILTERS = initializeOperationMapper();
@@ -95,7 +95,7 @@ public class BigQueryRestriction {
         mapping.put(BuiltInFunctionDefinitions.AND, Operation.AND);
         mapping.put(BuiltInFunctionDefinitions.OR, Operation.OR);
         mapping.put(BuiltInFunctionDefinitions.NOT, Operation.NOT);
-        mapping.put(BuiltInFunctionDefinitions.LIKE, Operation.STARTS_WITH);
+        mapping.put(BuiltInFunctionDefinitions.LIKE, Operation.LIKE);
         return mapping;
     }
 
@@ -170,7 +170,7 @@ public class BigQueryRestriction {
             case OR:
                 return convertLogicExpressionWithOperandsSymbol("OR", call);
 
-            case STARTS_WITH:
+            case LIKE:
                 return convertLike(call);
 
             default:
@@ -207,20 +207,20 @@ public class BigQueryRestriction {
             String name = ((FieldReferenceExpression) left).getName();
             return ((ValueLiteralExpression) right)
                     .getValueAs(String.class)
-                    .flatMap(
-                            pattern -> {
-                                Matcher matcher = STARTS_WITH_PATTERN.matcher(pattern);
-                                // exclude special char of LIKE
-                                // '_' is the wildcard of the SQL LIKE
-                                if (!pattern.contains("_") && matcher.matches()) {
-                                    return Optional.of(name + " LIKE '" + matcher.group(1) + "%'");
-                                }
-
-                                return Optional.empty();
-                            });
+                    .filter(pattern -> SIMPLE_LIKE_PATTERN.matcher(pattern).matches())
+                    .map(pattern -> name + " LIKE " + quoteLikePattern(pattern));
         }
 
         return Optional.empty();
+    }
+
+    private static String quoteLikePattern(String pattern) {
+        // A literal backslash must survive both BigQuery string parsing and LIKE matching.
+        return addSingleQuotes(
+                pattern.replace("\\", "\\\\\\\\")
+                        .replace("'", "\\'")
+                        .replace("\n", "\\n")
+                        .replace("\r", "\\r"));
     }
 
     private static Optional<String> convertLogicExpressionWithOperandsSymbol(

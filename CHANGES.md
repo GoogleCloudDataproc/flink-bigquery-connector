@@ -9,6 +9,7 @@
 * Support nested projection pushdown and nested fields in row-restrictions (filter pushdown).
 * Add timeout handling for buffered and default writers in BigQuery sink.
 * Fix LIKE filter pushdown never being applied.
+* Push down `LIKE '%foo'` (ends with) and `LIKE '%foo%'` (contains) to BigQuery in Flink 1.17 and 2.1.
 * Update filter pushdown logic so only filters rejected by BigQuery remain in Flink.
 * Fix critical data loss bug in reader split handling by signaling no-more-splits per reader and removing completed readers from queue.
 * Populate default columns when selecting zero columns to prevent querying empty column sets from BigQuery.
