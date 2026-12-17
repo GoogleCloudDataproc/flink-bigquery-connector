@@ -126,45 +126,70 @@ public class BigQueryRestrictionTest {
 
     @Test
     public void testLikeWithoutWildcardIsNotPushedDown() {
-        // No trailing '%' means it is not a prefix match, so nothing is pushed down and Flink
-        // applies the filter itself.
         assertLikeConversion("name", "foo", Optional.empty());
     }
 
     @Test
     public void testLikeWithInfixWildcardIsNotPushedDown() {
-        // "foo%bar%" is "starts with foo AND contains bar", not a pure prefix match.
         assertLikeConversion("name", "foo%bar%", Optional.empty());
+        assertLikeConversion("name", "%foo%bar", Optional.empty());
+        assertLikeConversion("name", "%foo%bar%", Optional.empty());
     }
 
     @Test
-    public void testLikeWithSuffixWildcardIsNotPushedDown() {
-        // "%foo" is an "ends with" pattern, not a prefix match.
-        assertLikeConversion("name", "%foo", Optional.empty());
+    public void testLikeSuffixPatternIsPushedDown() {
+        assertLikeConversion("name", "%foo", Optional.of("name LIKE '%foo'"));
     }
 
     @Test
-    public void testLikeWithLeadingAndTrailingWildcardIsNotPushedDown() {
-        // "%foo%" is a "contains" pattern, not a prefix match.
-        assertLikeConversion("name", "%foo%", Optional.empty());
+    public void testLikeContainsPatternIsPushedDown() {
+        assertLikeConversion("name", "%foo%", Optional.of("name LIKE '%foo%'"));
+    }
+
+    @Test
+    public void testLikePatternsPreserveLiteralCharacters() {
+        assertLikeConversion("name", "%O'Brien", Optional.of("name LIKE '%O\\'Brien'"));
+        assertLikeConversion("name", "%a\\b%", Optional.of("name LIKE '%a\\\\\\\\b%'"));
+        assertLikeConversion("name", "%a\r\nb%", Optional.of("name LIKE '%a\\r\\nb%'"));
     }
 
     @Test
     public void testLikeMatchAllIsNotPushedDown() {
-        // "%" matches everything and has no usable prefix.
         assertLikeConversion("name", "%", Optional.empty());
+        assertLikeConversion("name", "%%", Optional.empty());
+    }
+
+    @Test
+    public void testLikeWithRepeatedWildcardsIsNotPushedDown() {
+        assertLikeConversion("name", "%%foo", Optional.empty());
+        assertLikeConversion("name", "%foo%%", Optional.empty());
     }
 
     @Test
     public void testLikeWithUnderscoreWildcardIsNotPushedDown() {
-        // '_' is the single-character wildcard of SQL LIKE, which BigQuery's prefix restriction
-        // cannot represent, so we must not push it down.
         assertLikeConversion("name", "fo_o%", Optional.empty());
+        assertLikeConversion("name", "%fo_o", Optional.empty());
+        assertLikeConversion("name", "%fo_o%", Optional.empty());
     }
 
     @Test
     public void testLikeWithTrailingUnderscoreIsNotPushedDown() {
         assertLikeConversion("name", "foo_", Optional.empty());
+    }
+
+    @Test
+    public void testLikeWithExplicitEscapeStaysInFlink() {
+        DataType stringType = DataTypes.STRING().notNull();
+        CallExpression call =
+                createCallExpression(
+                        "like",
+                        BuiltInFunctionDefinitions.LIKE,
+                        DataTypes.BOOLEAN(),
+                        createField("name", stringType),
+                        createLiteral("%foo!%", stringType),
+                        createLiteral("!", stringType));
+
+        assertThat(BigQueryRestriction.convert(call)).isEmpty();
     }
 
     @Test
@@ -178,6 +203,19 @@ public class BigQueryRestrictionTest {
                 BigQueryRestriction.convert(createLikeCallExpression(field, literal));
 
         assertThat(result).hasValue("address.city LIKE 'Tor%'");
+    }
+
+    @Test
+    public void testNestedLikeContainsPatternIsPushedDown() {
+        DataType stringType = DataTypes.STRING().notNull();
+        NestedFieldReferenceExpression field =
+                createNestedField(new String[] {"address", "city"}, new int[] {1, 0}, stringType);
+        ValueLiteralExpression literal = createLiteral("%onto%", stringType);
+
+        Optional<String> result =
+                BigQueryRestriction.convert(createLikeCallExpression(field, literal));
+
+        assertThat(result).hasValue("address.city LIKE '%onto%'");
     }
 
     @Test
