@@ -469,6 +469,10 @@ public class BigQuerySinkConfig<IN> {
                         formatOptions,
                         cdcEnabled,
                         enableTableCreation);
+                if (connectOptions != null && connectOptions.getStreamWriterCustomizer() != null) {
+                    throw new IllegalArgumentException(
+                            "StreamWriterCustomizer is not supported in INDIRECT write mode");
+                }
             } else if (deliveryGuarantee == DeliveryGuarantee.EXACTLY_ONCE) {
                 validateStreamExecutionEnvironment(env);
             }

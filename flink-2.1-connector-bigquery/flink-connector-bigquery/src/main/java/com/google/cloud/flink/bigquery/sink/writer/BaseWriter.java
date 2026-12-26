@@ -298,7 +298,11 @@ abstract class BaseWriter<IN> implements SinkWriter<IN> {
                     subtaskId);
             streamWriter =
                     writeClient.createStreamWriter(
-                            streamName, protoSchema, enableConnectionPool, traceId);
+                            streamName,
+                            protoSchema,
+                            enableConnectionPool,
+                            traceId,
+                            connectOptions.getStreamWriterCustomizer());
         } catch (IOException e) {
             logger.error(
                     String.format(

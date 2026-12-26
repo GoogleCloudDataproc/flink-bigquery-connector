@@ -237,6 +237,7 @@ BigQueryConnectOptions sinkConnectOptions =
                 .setProjectId(...) // REQUIRED
                 .setDataset(...) // REQUIRED
                 .setTable(...) // REQUIRED
+                .setStreamWriterCustomizer(...) // OPTIONAL, see Sink Details
                 .build();
 DeliveryGuarantee deliveryGuarantee = DeliveryGuarantee.AT_LEAST_ONCE; // or EXACTLY_ONCE
 BigQuerySinkConfig<GenericRecord> sinkConfig =
@@ -331,6 +332,19 @@ Check out BigQuery SQL's [DDL](https://cloud.google.com/bigquery/docs/reference/
 ### Sink Details [MUST READ]
 
 * BigQuery sinks require that checkpoint is enabled.
+* The Storage Write API `StreamWriter`s can be customized through `BigQueryConnectOptions`, only in
+  the Datastream API. The customizer runs after the connector's own settings, so avoid overriding
+  the writer schema, trace ID, retry settings or connection pool. With at-least-once delivery, the
+  compression is fixed by the writer which creates the connection pool, shared per location and
+  credentials. The shaded connector jar relocates `com.google`, so import `StreamWriter` and related
+  classes from `com.google.cloud.flink.bigquery.shaded.com.google`.
+  ```java
+  .setStreamWriterCustomizer(
+          builder ->
+                  builder.setDefaultMissingValueInterpretation(
+                                  AppendRowsRequest.MissingValueInterpretation.DEFAULT_VALUE)
+                          .setCompressorName("gzip"))
+  ```
 * The maximum parallelism of BigQuery sinks has been capped at **512** for multi-regions US or EU, and **128** for the rest.
   This is to respect BigQuery storage [write quotas](https://cloud.google.com/bigquery/quotas#write-api-limits) while keeping
   [throughput](https://cloud.google.com/bigquery/docs/write-api#connections) and

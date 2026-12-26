@@ -34,6 +34,9 @@ import com.google.cloud.bigquery.storage.v1.ReadSession;
 import com.google.cloud.bigquery.storage.v1.StreamWriter;
 import com.google.cloud.bigquery.storage.v1.WriteStream;
 import com.google.cloud.flink.bigquery.common.config.CredentialsOptions;
+import com.google.cloud.flink.bigquery.common.config.StreamWriterCustomizer;
+
+import javax.annotation.Nullable;
 
 import java.io.IOException;
 import java.io.Serializable;
@@ -136,6 +139,31 @@ public interface BigQueryServices extends Serializable {
                 boolean enableConnectionPool,
                 String traceId)
                 throws IOException;
+
+        /**
+         * Same as {@link #createStreamWriter(String, ProtoSchema, boolean, String)}, applying a
+         * customizer to the StreamWriter builder.
+         *
+         * <p>Implementations which do not override this method do not support customizers.
+         *
+         * @param customizer applied before the writer is built, or null.
+         * @return A StreamWriter for a BigQuery storage write stream.
+         * @throws IOException
+         * @throws UnsupportedOperationException if a customizer is given and not supported.
+         */
+        default StreamWriter createStreamWriter(
+                String streamName,
+                ProtoSchema protoSchema,
+                boolean enableConnectionPool,
+                String traceId,
+                @Nullable StreamWriterCustomizer customizer)
+                throws IOException {
+            if (customizer != null) {
+                throw new UnsupportedOperationException(
+                        "This StorageWriteClient does not support a StreamWriterCustomizer");
+            }
+            return createStreamWriter(streamName, protoSchema, enableConnectionPool, traceId);
+        }
 
         /**
          * Create a write stream for a BigQuery table.

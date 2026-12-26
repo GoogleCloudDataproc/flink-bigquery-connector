@@ -2,6 +2,7 @@
 
 ## Next
 
+* Add optional `StreamWriterCustomizer` on `BigQueryConnectOptions` to customize the Storage Write API `StreamWriter` builder in the DataStream sink, for instance to set the default missing value interpretation or gzip compression (GoogleCloudDataproc/flink-bigquery-connector#357).
 * Add optional `read.streams.preferred-min-count` and Flink configuration default `table.exec.bigquery.preferred-min-stream-count` to request a preferred minimum Storage Read stream count independently of the maximum. Table options take precedence. Existing defaults and maximum stream counts are unchanged.
 * Support indirect writes in DataStream and Table/SQL API using BigQuery Load Jobs via GCS staging, including support for large workloads (>15 TB) and configurable job project.
 * Support querying BigQuery views in Flink Table/SQL API.
