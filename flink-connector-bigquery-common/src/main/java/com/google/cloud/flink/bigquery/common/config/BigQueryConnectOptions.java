@@ -59,6 +59,10 @@ public abstract class BigQueryConnectOptions implements Serializable {
     @Nullable
     public abstract String getBillingProject();
 
+    /** Customization of the StreamWriters of the Storage Write API sink. */
+    @Nullable
+    public abstract StreamWriterCustomizer getStreamWriterCustomizer();
+
     @Override
     public final String toString() {
         return String.format(
@@ -183,6 +187,17 @@ public abstract class BigQueryConnectOptions implements Serializable {
         public abstract Builder setMaterializationDataset(@Nullable String materializationDataset);
 
         public abstract Builder setBillingProject(@Nullable String billingProject);
+
+        /**
+         * Sets a customizer for the StreamWriters of the Storage Write API sink, for instance to
+         * set the default missing value interpretation or the compression. It is not considered by
+         * {@code equals} and {@code hashCode}.
+         *
+         * @param customizer The customizer, or null to keep the connector settings.
+         * @return A BigQueryConnectOptions builder instance
+         */
+        public abstract Builder setStreamWriterCustomizer(
+                @Nullable StreamWriterCustomizer customizer);
 
         /**
          * Creates the BigQueryConnectOptions object.

@@ -63,6 +63,7 @@ import com.google.cloud.bigquery.storage.v1.SplitReadStreamResponse;
 import com.google.cloud.bigquery.storage.v1.StreamWriter;
 import com.google.cloud.bigquery.storage.v1.WriteStream;
 import com.google.cloud.flink.bigquery.common.config.CredentialsOptions;
+import com.google.cloud.flink.bigquery.common.config.StreamWriterCustomizer;
 import com.google.cloud.flink.bigquery.common.utils.BigQueryPartitionUtils;
 import com.google.cloud.flink.bigquery.common.utils.BigQueryTableInfo;
 import com.google.cloud.flink.bigquery.services.TablePartitionInfo.PartitionType;
@@ -70,6 +71,8 @@ import com.google.protobuf.Int64Value;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.threeten.bp.Duration;
+
+import javax.annotation.Nullable;
 
 import java.io.IOException;
 import java.time.Instant;
@@ -277,6 +280,17 @@ public class BigQueryServicesImpl implements BigQueryServices {
                 boolean enableConnectionPool,
                 String traceId)
                 throws IOException {
+            return createStreamWriter(streamName, protoSchema, enableConnectionPool, traceId, null);
+        }
+
+        @Override
+        public StreamWriter createStreamWriter(
+                String streamName,
+                ProtoSchema protoSchema,
+                boolean enableConnectionPool,
+                String traceId,
+                @Nullable StreamWriterCustomizer customizer)
+                throws IOException {
             /**
              * Enable client lib automatic retries on request level errors.
              *
@@ -298,12 +312,16 @@ public class BigQueryServicesImpl implements BigQueryServices {
                                     Duration.ofMillis(1250)) // delay before first retry
                             .setMaxRetryDelay(Duration.ofSeconds(5)) // maximum delay before retry
                             .build();
-            return StreamWriter.newBuilder(streamName, client)
-                    .setEnableConnectionPool(enableConnectionPool)
-                    .setTraceId(traceId)
-                    .setRetrySettings(retrySettings)
-                    .setWriterSchema(protoSchema)
-                    .build();
+            StreamWriter.Builder builder =
+                    StreamWriter.newBuilder(streamName, client)
+                            .setEnableConnectionPool(enableConnectionPool)
+                            .setTraceId(traceId)
+                            .setRetrySettings(retrySettings)
+                            .setWriterSchema(protoSchema);
+            if (customizer != null) {
+                customizer.customize(builder);
+            }
+            return builder.build();
         }
 
         @Override
