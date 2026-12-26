@@ -656,6 +656,29 @@ public class BigQuerySinkConfigTest {
         assertTrue(ex.getMessage().contains("Table auto-creation is not supported in INDIRECT"));
     }
 
+    @Test
+    public void buildIndirectWithStreamWriterCustomizerThrowsException() {
+        IllegalArgumentException ex =
+                assertThrows(
+                        IllegalArgumentException.class,
+                        () ->
+                                BigQuerySinkConfig.<String>newBuilder()
+                                        .writeMode(WriteMode.INDIRECT)
+                                        .connectOptions(
+                                                indirectConnectOptions()
+                                                        .toBuilder()
+                                                        .setStreamWriterCustomizer(builder -> {})
+                                                        .build())
+                                        .tempGcsPath(GCS_PATH)
+                                        .tempProject(TEMP_PROJECT)
+                                        .tempDataset(TEMP_DATASET)
+                                        .jobProject(JOB_PROJECT)
+                                        .bulkWriterFactory(dummyBulkWriterFactory())
+                                        .formatOptions(FormatOptions.parquet())
+                                        .build());
+        assertTrue(ex.getMessage().contains("StreamWriterCustomizer is not supported in INDIRECT"));
+    }
+
     /** Minimal serializable BulkWriter.Factory - no-op, just exists to satisfy the builder. */
     private static final class DummyBulkWriterFactory
             implements BulkWriter.Factory<String>, Serializable {
